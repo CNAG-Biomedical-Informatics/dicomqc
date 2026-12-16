@@ -291,7 +291,11 @@ def test_workflow_builds_selected_tag_only_on_manual_dispatch():
     release = workflow["jobs"]["release"]
     assert release["needs"] == ["prepare", "desktop"]
     assert release["if"] == "inputs.platform == 'all'"
-    assert release["permissions"] == {"contents": "write"}
+    assert release["permissions"] == {"contents": "write", "actions": "read"}
+    assert workflow["jobs"]["prepare"]["permissions"] == {"contents": "read", "actions": "read"}
+    reuse = release["steps"][0]
+    assert reuse["with"]["run-id"] == "${{ inputs.reuse_run }}"
+    assert reuse["if"] == "needs.prepare.outputs.reuse != ''"
     publish = release["steps"][-1]["run"]
     assert "--verify-tag --draft" in publish
     assert "Refusing to replace assets on a published release" in publish

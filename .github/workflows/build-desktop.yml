@@ -22,6 +22,10 @@ on:
         description: Sign Desktop updates (requires configured Tauri keys)
         type: boolean
         default: false
+      reuse_run:
+        description: Optional failed unsigned run ID (all platforms only). Rebuild only failed targets.
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -36,8 +40,12 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
+      matrix: ${{ steps.retry.outputs.matrix || steps.matrix.outputs.matrix }}
+      reuse: ${{ steps.retry.outputs.reuse }}
       version: ${{ steps.version.outputs.version }}
       source_sha: ${{ steps.source.outputs.sha }}
     steps:
@@ -81,6 +89,46 @@ jobs:
       - name: Verify annotated stable tag and release version
         id: version
         run: env GITHUB_REF_TYPE=tag GITHUB_REF_NAME="$RELEASE_TAG" python scripts/desktop_release.py version
+      - name: Validate reusable installers and select failed targets
+        id: retry
+        if: inputs.reuse_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.reuse_run }}
+          MATRIX: ${{ steps.matrix.outputs.matrix }}
+          SOURCE: ${{ steps.source.outputs.sha }}
+          SIGNED: ${{ inputs.signed_updates }}
+        run: |
+          python - <<'PY'
+          import json, os, re, subprocess
+          run_id = os.environ["RUN_ID"]
+          matrix = json.loads(os.environ["MATRIX"])
+          if not run_id.isdecimal() or len(matrix) != 5 or os.environ["SIGNED"] != "false":
+              raise SystemExit("Recovery requires a numeric run ID, all platforms and unsigned updates")
+          def api(path):
+              return subprocess.check_output(["gh", "api", "repos/{owner}/{repo}/actions/" + path], text=True)
+          run = json.loads(api("runs/" + run_id))
+          if (run["path"] != ".github/workflows/build-desktop.yml" or run["head_branch"] != "main"
+                  or run["event"] != "workflow_dispatch" or run["conclusion"] != "failure"):
+              raise SystemExit("Expected a failed manual Desktop build from main")
+          jobs = {j["name"]: j for j in json.loads(api(f"runs/{run_id}/jobs"))["jobs"]}
+          reuse, retry = [], []
+          for row in matrix:
+              platform = row["platform"]
+              job = jobs.get(platform)
+              if not job or job["conclusion"] != "success":
+                  retry.append(row)
+                  continue
+              log = api(f"jobs/{job['id']}/logs")
+              if not re.search(r"Z   ref: " + os.environ["SOURCE"] + r"\s*$", log, re.M) or not re.search(r"Z   SIGNED_UPDATES: false\s*$", log, re.M):
+                  raise SystemExit(f"Cannot confirm unsigned build of this revision: {platform}")
+              reuse.append(platform)
+          if not retry or not reuse:
+              raise SystemExit("Recovery needs both successful and failed platform jobs")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("matrix=" + json.dumps(retry), file=out)
+              print("reuse=@(" + "|".join(reuse) + ")", file=out)
+          PY
 
   desktop:
     needs: prepare
@@ -171,14 +219,14 @@ jobs:
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
         run: |
           set -euo pipefail
-          args=()
+          args=(build --bundles ${{ matrix.bundle }})
           if [[ "$SIGNED_UPDATES" == true ]]; then
             test -n "$DICOMQC_UPDATER_PUBLIC_KEY"
             test -n "$TAURI_SIGNING_PRIVATE_KEY"
             node -e 'require("fs").writeFileSync("updater.json",JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.DICOMQC_UPDATER_PUBLIC_KEY.trim()}}}))'
-            args=(--config updater.json)
+            args+=(--config updater.json)
           fi
-          npm run tauri -- build --bundles ${{ matrix.bundle }} "${args[@]}"
+          npm run tauri -- "${args[@]}"
 
       - name: Inspect Linux installer
         if: runner.os == 'Linux'
@@ -302,7 +350,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
+      - uses: actions/download-artifact@v4
+        if: needs.prepare.outputs.reuse != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.reuse_run }}
+          pattern: dicomqc-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.reuse }}
+          path: release-assets
+          merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
           pattern: dicomqc-${{ needs.prepare.outputs.version }}-*
