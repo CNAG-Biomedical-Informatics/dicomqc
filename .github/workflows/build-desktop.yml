@@ -106,7 +106,9 @@ jobs:
           if not run_id.isdecimal() or len(matrix) != 5 or os.environ["SIGNED"] != "false":
               raise SystemExit("Recovery requires a numeric run ID, all platforms and unsigned updates")
           def api(path):
-              return subprocess.check_output(["gh", "api", "repos/{owner}/{repo}/actions/" + path], text=True)
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/{path}"
+              return subprocess.check_output(["curl", "-fsSL", "-H", "@-", url], text=True,
+                                             input="Authorization: Bearer " + os.environ["GH_TOKEN"] + "\n")
           run = json.loads(api("runs/" + run_id))
           if (run["path"] != ".github/workflows/build-desktop.yml" or run["head_branch"] != "main"
                   or run["event"] != "workflow_dispatch" or run["conclusion"] != "failure"):
