@@ -370,9 +370,10 @@ def test_native_gui_workflow_is_linux_only_and_excludes_private_data():
     steps = workflow["jobs"]["desktop"]["steps"]
     smoke = next(step for step in steps if step.get("name") == "Smoke test Linux native GUI")
     assert smoke["if"] == "runner.os == 'Linux'"
-    assert smoke["run"] == (
-        "xvfb-run -a timeout 120s cargo run --manifest-path app/src-tauri/Cargo.toml --features native-smoke --locked"
-    )
+    assert smoke["run"].splitlines() == [
+        "xvfb-run -a timeout 120s cargo run --manifest-path app/src-tauri/Cargo.toml --features native-smoke --locked",
+        "jq -e '.success == true' \"$DICOMQC_SMOKE_DIR/result.json\"",
+    ]
     assert smoke["env"] == {
         "DICOMQC_SMOKE_DIR": "${{ github.workspace }}/build/native-verification",
         "DICOMQC_DESKTOP_ENGINE": "${{ github.workspace }}/app/src-tauri/engine/dicomqc-api",

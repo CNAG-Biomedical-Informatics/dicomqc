@@ -19,9 +19,12 @@ try {
     execFileSync(python, ['-m', 'dicomqc.cli', 'demo', '--output-dir', join(temporary, name), ...(flag ? [flag] : [])], {cwd: root});
   }
   const reportDir = join(temporary, 'scan/dicomqc');
-  const result = JSON.parse(await readFile(join(reportDir, 'report.json'), 'utf8'));
+  const review = file => JSON.parse(execFileSync(python, ['-c',
+    'import json, sys; from dicomqc.api.review import review_page; print(json.dumps(review_page(json.load(sys.stdin), 0, 100)))',
+  ], {cwd: root, input: file}));
+  const result = review(await readFile(join(reportDir, 'report.json')));
   const reports = await Promise.all(['report.html', 'report.json', 'findings.csv'].map(name => readFile(join(reportDir, name), 'utf8')));
-  const comparisonResult = JSON.parse(await readFile(join(temporary, 'compare/before.json'), 'utf8'));
+  const comparisonResult = review(await readFile(join(temporary, 'compare/before.json')));
   const comparisonArtifacts = ['before.html', 'after.html', 'before.json', 'before.csv', 'after.json', 'after.csv'];
   const comparisonReports = await Promise.all(comparisonArtifacts.map(name => readFile(join(temporary, 'compare', name), 'utf8')));
   browser = await chromium.launch({headless: true, ...(process.env.CHROMIUM_PATH ? {executablePath: process.env.CHROMIUM_PATH} : {})});
@@ -45,7 +48,7 @@ try {
         if (command === 'read_report') return reports[args.index];
         if (command === 'api_request') {
           if (args.path === '/api/v1/capabilities') return {default_threads: 4, max_threads: 8, max_concurrent_jobs: 1};
-          if (args.path.includes('/results')) return {findings: result.findings, total_findings: result.findings.length};
+          if (args.path.includes('/results')) return result;
           if (args.path === '/api/v1/jobs') return [job];
         }
         if (['sync_menu', 'plugin:event|unlisten'].includes(command)) return null;
@@ -64,16 +67,14 @@ try {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({path: join(output, name), animations: 'disabled'});
   };
-  await page.getByRole('button', {name: 'Load example data'}).click();
-  await expect(page.getByRole('button', {name: 'Privacy audit', exact: true})).toBeVisible();
+  await expect(page.getByRole('button', {name: 'Run example'})).toBeVisible();
   await capture('desktop-setup.png');
-  await page.getByRole('button', {name: 'Load example data'}).click();
   await page.getByText('Advanced setup', {exact: true}).click();
   await expect(page.getByRole('button', {name: 'New policy'})).toBeVisible();
   await capture('desktop-advanced-setup.png');
   await page.locator('.run-select').click();
   await page.getByRole('tab', {name: 'Findings', exact: true}).click();
-  await expect(page.getByText('PatientBirthDate', {exact: false}).first()).toBeVisible();
+  await expect(page.getByText('Possible identifier: patient birth date')).toBeVisible();
   await capture('desktop-privacy-findings.png');
   await page.getByRole('tab', {name: 'Reports', exact: true}).click();
   await expect(page.getByTitle('Audit report preview')).toBeVisible();
