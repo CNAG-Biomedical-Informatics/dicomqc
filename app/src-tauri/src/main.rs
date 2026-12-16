@@ -751,8 +751,9 @@ fn check_for_updates(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
     let (message, latest) = release_check::check(env!("CARGO_PKG_VERSION"))?;
     let key = option_env!("DICOMQC_UPDATER_PUBLIC_KEY").unwrap_or("").trim();
-    let supported = !cfg!(debug_assertions) && !key.is_empty()
-        && (!cfg!(target_os = "linux") || app.env().appimage.is_some());
+    let supported = !cfg!(debug_assertions) && !key.is_empty();
+    #[cfg(target_os = "linux")]
+    let supported = supported && app.env().appimage.is_some();
     let Some(latest) = latest.filter(|_| supported) else {
         if app.dialog().message(message).title("dicomqc updates")
             .buttons(MessageDialogButtons::OkCancelCustom("Open Downloads".into(), "Close".into()))
