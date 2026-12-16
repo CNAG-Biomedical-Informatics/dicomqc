@@ -294,7 +294,7 @@ def test_workflow_builds_selected_tag_only_on_manual_dispatch():
     assert release["permissions"] == {"contents": "write", "actions": "read"}
     assert workflow["jobs"]["prepare"]["permissions"] == {"contents": "read", "actions": "read"}
     reuse = release["steps"][0]
-    assert reuse["with"]["run-id"] == "${{ inputs.reuse_run }}"
+    assert reuse["env"]["REUSE"] == "${{ needs.prepare.outputs.reuse }}"
     assert reuse["if"] == "needs.prepare.outputs.reuse != ''"
     publish = release["steps"][-1]["run"]
     assert "--verify-tag --draft" in publish
@@ -464,9 +464,10 @@ def test_frozen_engine_relocation_workers_and_shutdown(tmp_path, shutdown_mode):
             assert unauthorized.value.code == 401
             for example in ("scan", "compare", "policy", "uid", "vendor", "large"):
                 job = json.loads(request("/jobs", {"mode": "demo", "example": example}))
-                deadline = time.monotonic() + 60
+                # The large demo writes and audits 10,000 files on shared CI hosts.
+                deadline = time.monotonic() + (300 if example == "large" else 60)
                 while job["status"] in {"queued", "running"}:
-                    assert time.monotonic() < deadline, f"Frozen {example} worker timed out"
+                    assert time.monotonic() < deadline, f"Frozen {example} worker timed out: {job.get('progress')}"
                     time.sleep(0.1)
                     job = json.loads(request("/jobs/" + job["id"]))
                 assert job["status"] == "completed", job

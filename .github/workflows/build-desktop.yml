@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       reuse_run:
-        description: Optional failed unsigned run ID (all platforms only). Rebuild only failed targets.
+        description: Failed unsigned run IDs, comma-separated (all platforms only).
         type: string
         required: false
 
@@ -101,35 +101,39 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, re, subprocess
-          run_id = os.environ["RUN_ID"]
+          run_ids = [s.strip() for s in os.environ["RUN_ID"].split(",")]
           matrix = json.loads(os.environ["MATRIX"])
-          if not run_id.isdecimal() or len(matrix) != 5 or os.environ["SIGNED"] != "false":
-              raise SystemExit("Recovery requires a numeric run ID, all platforms and unsigned updates")
+          if not all(s.isdecimal() for s in run_ids) or len(matrix) != 5 or os.environ["SIGNED"] != "false":
+              raise SystemExit("Recovery requires numeric run IDs, all platforms and unsigned updates")
           def api(path):
               url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/actions/{path}"
               return subprocess.check_output(["curl", "-fsSL", "-H", "@-", url], text=True,
                                              input="Authorization: Bearer " + os.environ["GH_TOKEN"] + "\n")
-          run = json.loads(api("runs/" + run_id))
-          if (run["path"] != ".github/workflows/build-desktop.yml" or run["head_branch"] != "main"
-                  or run["event"] != "workflow_dispatch" or run["conclusion"] != "failure"):
-              raise SystemExit("Expected a failed manual Desktop build from main")
-          jobs = {j["name"]: j for j in json.loads(api(f"runs/{run_id}/jobs"))["jobs"]}
-          reuse, retry = [], []
+          jobs = {}
+          for run_id in run_ids:
+              run = json.loads(api("runs/" + run_id))
+              if (run["path"] != ".github/workflows/build-desktop.yml" or run["head_branch"] != "main"
+                      or run["event"] != "workflow_dispatch" or run["conclusion"] != "failure"):
+                  raise SystemExit("Expected a failed manual Desktop build from main")
+              for job in json.loads(api(f"runs/{run_id}/jobs"))["jobs"]:
+                  if job["conclusion"] == "success":
+                      jobs[job["name"]] = (run_id, job["id"])
+          reuse, retry = {}, []
           for row in matrix:
               platform = row["platform"]
-              job = jobs.get(platform)
-              if not job or job["conclusion"] != "success":
+              if platform not in jobs:
                   retry.append(row)
                   continue
-              log = api(f"jobs/{job['id']}/logs")
+              run_id, job_id = jobs[platform]
+              log = api(f"jobs/{job_id}/logs")
               if not re.search(r"Z   ref: " + os.environ["SOURCE"] + r"\s*$", log, re.M) or not re.search(r"Z   SIGNED_UPDATES: false\s*$", log, re.M):
                   raise SystemExit(f"Cannot confirm unsigned build of this revision: {platform}")
-              reuse.append(platform)
+              reuse[platform] = run_id
           if not retry or not reuse:
               raise SystemExit("Recovery needs both successful and failed platform jobs")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("matrix=" + json.dumps(retry), file=out)
-              print("reuse=" + (reuse[0] if len(reuse) == 1 else "@(" + "|".join(reuse) + ")"), file=out)
+              print("reuse=" + json.dumps(reuse), file=out)
           PY
 
   desktop:
@@ -179,9 +183,9 @@ jobs:
         working-directory: app
         shell: bash
         run: |
-          # v0.3.0's mock loses the queued job on the next poll. Only change the test.
+          # v0.3.0 needs the polling and frozen-test timing fixes. Restore before packaging.
           if [[ "$RELEASE_TAG" == v0.3.0 ]]; then
-            git fetch --no-tags --depth=1 origin 2117b7897c98c2f165f435037be9e5adb77cdc3f
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
             git restore --source=FETCH_HEAD -- src/App.test.tsx
             trap 'git restore --source=HEAD -- src/App.test.tsx' EXIT
           fi
@@ -193,7 +197,13 @@ jobs:
       - name: Smoke test relocated frozen engine and worker processes
         env:
           DICOMQC_DESKTOP_ENGINE: app/src-tauri/engine
-        run: python -m pytest tests/test_desktop_build.py -k frozen --no-cov --junitxml=build/frozen-tests.xml
+        shell: bash
+        run: |
+          if [[ "$RELEASE_TAG" == v0.3.0 ]]; then
+            git restore --source="$GITHUB_SHA" -- tests/test_desktop_build.py
+            trap 'git restore --source=HEAD -- tests/test_desktop_build.py' EXIT
+          fi
+          python -m pytest tests/test_desktop_build.py -k frozen --no-cov --junitxml=build/frozen-tests.xml
 
       - name: Build frontend
         working-directory: app
@@ -362,14 +372,20 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download verified installers from earlier runs
         if: needs.prepare.outputs.reuse != ''
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.reuse_run }}
-          pattern: dicomqc-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.reuse }}
-          path: release-assets
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ needs.prepare.outputs.reuse }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          for platform, run_id in json.loads(os.environ["REUSE"]).items():
+              name = f"dicomqc-{os.environ['VERSION']}-{platform}"
+              subprocess.run(["gh", "run", "download", run_id, "--repo", os.environ["GITHUB_REPOSITORY"],
+                              "--name", name, "--dir", "release-assets"], check=True)
+          PY
       - uses: actions/download-artifact@v4
         with:
           pattern: dicomqc-${{ needs.prepare.outputs.version }}-*
