@@ -129,7 +129,7 @@ jobs:
               raise SystemExit("Recovery needs both successful and failed platform jobs")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               print("matrix=" + json.dumps(retry), file=out)
-              print("reuse=@(" + "|".join(reuse) + ")", file=out)
+              print("reuse=" + (reuse[0] if len(reuse) == 1 else "@(" + "|".join(reuse) + ")"), file=out)
           PY
 
   desktop:
@@ -177,7 +177,15 @@ jobs:
 
       - name: Test frontend
         working-directory: app
-        run: npm test
+        shell: bash
+        run: |
+          # v0.3.0's mock loses the queued job on the next poll. Only change the test.
+          if [[ "$RELEASE_TAG" == v0.3.0 ]]; then
+            git fetch --no-tags --depth=1 origin 2117b7897c98c2f165f435037be9e5adb77cdc3f
+            git restore --source=FETCH_HEAD -- src/App.test.tsx
+            trap 'git restore --source=HEAD -- src/App.test.tsx' EXIT
+          fi
+          npm test
 
       - name: Build native Python engine
         run: python scripts/build_desktop_engine.py
