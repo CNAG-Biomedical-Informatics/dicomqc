@@ -345,7 +345,8 @@ describe('run deletion', () => {
     await waitFor(() => expect(desktop.deleteRuns).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getAllByRole('button').filter(button => button.classList.contains('run-select'))).toHaveLength(1));
     const remaining = screen.getAllByRole('button').filter(button => button.classList.contains('run-select'));
-    expect(remaining).toHaveLength(1); expect(remaining[0].textContent).toContain('active');
+    expect(remaining[0].textContent).toContain('Running');
+    expect(remaining[0].querySelector('small')?.title).toBe('active');
   });
   it('keeps run history when bulk deletion is cancelled', async () => {
     history = [job()]; vi.mocked(desktop.deleteRuns).mockResolvedValue([]); await runs();

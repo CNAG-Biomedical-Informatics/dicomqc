@@ -18,12 +18,14 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Release shell steps run on Ubuntu. Windows bash.exe can be a WSL stub.
+HAS_BASH = os.name == "posix" and bool(shutil.which("bash"))
 SPEC = importlib.util.spec_from_file_location("build_desktop_engine", ROOT / "scripts/build_desktop_engine.py")
 build = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build)
 
 
-@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("sha256sum"), reason="Requires Bash and sha256sum")
+@pytest.mark.skipif(not HAS_BASH or not shutil.which("sha256sum"), reason="Requires Bash and sha256sum")
 @pytest.mark.parametrize("invalid", [None, "corrupt", "missing"])
 def test_release_checksum_manifest(tmp_path, invalid):
     workflow = yaml.load((ROOT / ".github/workflows/build-desktop.yml").read_text(), Loader=yaml.BaseLoader)
@@ -56,7 +58,7 @@ def test_release_checksum_manifest(tmp_path, invalid):
         assert result.stdout.splitlines()[-6:] == names + ["SHA256SUMS"]
 
 
-@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("sha256sum"), reason="Requires Bash and sha256sum")
+@pytest.mark.skipif(not HAS_BASH or not shutil.which("sha256sum"), reason="Requires Bash and sha256sum")
 def test_signed_update_manifest(tmp_path):
     workflow = yaml.load((ROOT / ".github/workflows/build-desktop.yml").read_text(), Loader=yaml.BaseLoader)
     script = workflow["jobs"]["release"]["steps"][-1]["run"].split("if gh release view", 1)[0]
@@ -251,7 +253,7 @@ def test_entry_delegates_arguments(monkeypatch, arguments):
     assert calls == ["freeze", arguments]
 
 
-@pytest.mark.skipif(not shutil.which("bash"), reason="Requires Bash")
+@pytest.mark.skipif(not HAS_BASH, reason="Requires Bash")
 def test_updater_signing_is_opt_in():
     workflow = yaml.load((ROOT / ".github/workflows/build-desktop.yml").read_text(), Loader=yaml.BaseLoader)
     option = workflow["on"]["workflow_dispatch"]["inputs"]["signed_updates"]
@@ -294,7 +296,7 @@ def test_workflow_builds_selected_tag_only_on_manual_dispatch():
     assert "--verify-tag --draft" in publish
     assert "Refusing to replace assets on a published release" in publish
     assert "sha256sum --check" in publish
-    if shutil.which("bash"):
+    if HAS_BASH:
         subprocess.run(["bash", "-n"], input=publish, text=True, check=True)
     assert "permissions" not in job
     steps = job["steps"]
