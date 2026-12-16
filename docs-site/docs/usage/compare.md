@@ -226,10 +226,26 @@ a pair also has an unreadable file; files outside the manifest are excluded
 from this chart. These are coverage counts, not privacy verdicts: a readable
 pair can still have findings.
 
-## Limits of this first implementation
+## Residual identifiers and visit intervals
+
+For each pair, dicomqc looks for the source PatientID and AccessionNumber
+in candidate text fields, including nested items. For example, a patient ID
+can remain in SeriesDescription even after PatientID was replaced. Matches
+ignore case, require at least four letters or digits and must be separated
+from surrounding letters and digits. Review matches locally. Short, reformatted
+or unrelated patients' identifiers can be missed.
+
+Select **Check visit intervals and study / series mappings** or add
+`--longitudinal` when the project requires preserved visit spacing.
+Each patient's StudyDate must shift by the same number of days across pairs.
+Missing or invalid dates give a warning. A single dated visit cannot establish
+an interval. Study and series UIDs can change, but each must map one-to-one.
+Missing UIDs, splits and merges are errors.
+
+## Limits
 
 This comparison expects one output file for every source file. It does not yet
-support intentional exclusions, splitting or merging files, date-shift checks,
+support intentional exclusions, splitting or merging files,
 UID-reference checks, pixel comparisons, or MultiQC output for comparisons.
 Equal file counts alone do not establish completeness: the manifest must cover
 both inventories and every listed file must be readable.

@@ -31,6 +31,7 @@ dicomqc scan PATH [PATH ...] [--json FILE] [--csv FILE] [--html FILE] [--multiqc
 
 | Option | Description |
 | --- | --- |
+| `--summary FILE` | Write aggregate counts and the policy fingerprint without file paths. Also available for comparison. |
 | `--json FILE` | Write JSON findings and scan metadata. See [redaction details](../technical-details/architecture.mdx#what-stays-out-of-reports). |
 | `--csv FILE` | Write a CSV findings report. |
 | `--html FILE` | Write a standalone HTML report with search and severity filters. Works offline. |
@@ -55,7 +56,7 @@ dicomqc scan PATH [PATH ...] [--json FILE] [--csv FILE] [--html FILE] [--multiqc
 See [Compare datasets](../usage/compare.md):
 
 ```bash
-dicomqc compare SOURCE CANDIDATE --manifest FILE [--json FILE] [--csv FILE] [--html FILE] [--policy FILE] [-t THREADS] [--quiet]
+dicomqc compare SOURCE CANDIDATE --manifest FILE [--longitudinal] [--summary FILE] [--json FILE] [--csv FILE] [--html FILE] [--policy FILE] [-t THREADS] [--quiet]
 ```
 
 This checks file completeness and patient pseudonym consistency using an explicit

@@ -55,6 +55,10 @@ def test_multiqc_payloads_are_custom_content_sections():
     status = build_release_status_payload(result)
 
     assert "dicomqc-dashboard dicomqc-status-warning" in overview
+    assert "File outcomes (1)" in overview
+    assert "Warnings only<b>1</b>" in overview
+    assert "PatientName" in overview and "Private tags" in overview
+    assert "Smith^Jane" not in overview and "image.dcm" not in overview
     assert summary["parent_id"] == "dicomqc"
     assert summary["plot_type"] == "generalstats"
     assert summary["data"]["dicomqc"]["warnings"] == 2

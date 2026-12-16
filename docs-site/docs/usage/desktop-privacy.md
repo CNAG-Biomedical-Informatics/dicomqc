@@ -10,9 +10,8 @@ source dataset, pairing manifest, or YAML policy is required.
 ## Run the synthetic example
 
 1. In **Setup**, select **Privacy audit**.
-2. Open **Load example data** beside **DICOM inputs**.
-3. Select **Privacy audit**. This generates the fixtures and starts a run.
-4. Select that run and open **Findings**.
+2. Select **Run example**.
+3. In **Findings**, select an issue to see affected files.
 
 [![Privacy audit setup and example menu.](/img/desktop-setup.png)](/img/desktop-setup.png)
 

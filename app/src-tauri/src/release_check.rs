@@ -37,7 +37,7 @@ fn summary(current: &str, release: &Release) -> Result<String, String> {
     ))
 }
 
-pub fn check(current: &str) -> Result<String, String> {
+pub fn check(current: &str) -> Result<(String, Option<String>), String> {
     // This separate, user-initiated client sends no local engine credentials or audit data.
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -50,7 +50,7 @@ pub fn check(current: &str) -> Result<String, String> {
         .send()
         .map_err(|_| "GitHub could not be reached. Check your internet connection.".to_owned())?;
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(format!("Desktop version: {current}\n\nNo public stable release is available yet.\n\nRelease notes and downloads:\n{DOWNLOADS}"));
+        return Ok((format!("Desktop version: {current}\n\nNo public stable release is available yet."), None));
     }
     let response = response.error_for_status().map_err(|error| {
         format!(
@@ -64,7 +64,24 @@ pub fn check(current: &str) -> Result<String, String> {
     let release: Release = response
         .json()
         .map_err(|_| "GitHub returned an unreadable release response.".to_owned())?;
-    summary(current, &release)
+    let message = summary(current, &release)?;
+    let latest = version(&release.tag_name)?;
+    Ok((message, (latest > version(current)? && latest.build.is_empty()).then(|| latest.to_string())))
+}
+
+pub fn matching_asset(url: &str, version: &str, os: &str, arch: &str) -> bool {
+    let cpu = match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return false,
+    };
+    let suffix = match os {
+        "linux" => ".AppImage",
+        "macos" => ".app.tar.gz",
+        "windows" if cpu == "x64" => "-setup.exe",
+        _ => return false,
+    };
+    url == format!("{DOWNLOADS}/download/v{version}/dicomqc-{version}-{os}-{cpu}{suffix}")
 }
 
 #[cfg(test)]
@@ -77,6 +94,15 @@ mod tests {
             draft: false,
             prerelease: false,
         }
+    }
+
+    #[test]
+    fn only_pinned_release_assets() {
+        let url = format!("{DOWNLOADS}/download/v1.2.3/dicomqc-1.2.3-linux-x64.AppImage");
+        assert!(matching_asset(&url, "1.2.3", "linux", "x86_64"));
+        assert!(!matching_asset(&url, "1.2.2", "linux", "x86_64"));
+        assert!(!matching_asset(&url, "1.2.3", "linux", "aarch64"));
+        assert!(!matching_asset(&url.replace("github.com", "example.org"), "1.2.3", "linux", "x86_64"));
     }
 
     #[test]

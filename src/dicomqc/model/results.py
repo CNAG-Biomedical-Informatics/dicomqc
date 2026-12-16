@@ -65,7 +65,7 @@ class ScanResult:
         return max(0, self.files_scanned - self.files_failed)
 
     def exit_code(self) -> int:
-        if self.error_count or self.skipped_files:
+        if not self.files_scanned or self.error_count or self.skipped_files:
             return 2
         if self.warning_count:
             return 1

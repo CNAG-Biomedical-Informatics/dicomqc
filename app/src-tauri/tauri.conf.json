@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "dicomqc",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "org.cnag.dicomqc",
+  "plugins": {"updater": {"pubkey": ""}},
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",

@@ -59,9 +59,9 @@ searchable run history remain in the sidebar. **File > Save Project** stores
 settings, policies, run history, logs, and generated reports in one `.dicomqc`
 file. Original DICOM inputs remain external; working storage is managed by the app.
 
-**Load example data**, beside DICOM inputs, offers built-in examples without patient data,
-including an adjustable 1,000- to 100,000-file cohort with deterministic
-privacy findings generated on demand.
+**Run example** starts the selected audit with synthetic files. The arrow
+beside it in Privacy audit offers other examples, including a cohort of
+1,000 to 100,000 files.
 Privacy audit is the primary workflow. Policies and UID checks extend it;
 scanner inventory is optional output. Dataset comparison is a separate mode.
 The app and its audit service run locally. See [Install](usage/install.md)

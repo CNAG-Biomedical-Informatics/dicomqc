@@ -20,8 +20,12 @@
   };
   const checkpoint = async label => {
     await sleep(250);
+    // Floating tooltips deliberately extend beyond their parent buttons.
+    const tips = document.querySelectorAll('.scenario-tooltip');
+    tips.forEach(tip => tip.style.display = 'none');
     const overflow = [...document.querySelectorAll('button,select,.finding')]
       .filter(node => node.offsetWidth && node.scrollWidth > node.clientWidth + 2).map(node => node.textContent);
+    tips.forEach(tip => tip.style.removeProperty('display'));
     if (document.documentElement.scrollWidth > innerWidth || overflow.length) throw new Error(`Overflow: ${label}: ${overflow}`);
     for (const row of document.querySelectorAll('.run-list button')) {
       const bottom = row.getBoundingClientRect().bottom;
@@ -40,15 +44,24 @@
     const select = document.querySelector('select');
     select.value = 'light'; select.dispatchEvent(new Event('change', {bubbles: true}));
     await click('New audit'); await checkpoint('01-scan');
-    await click('Compare datasets'); await checkpoint('02-compare');
-    for (const example of ['Scan', 'Compare', 'Policy', 'UID integrity', 'Vendor']) {
+    const mode = async index => {
+      const option = document.querySelectorAll('.audit-mode-selector button')[index];
+      option.click();
+      await wait(() => option.getAttribute('aria-pressed') === 'true', 'audit mode');
+    };
+    await mode(1); await checkpoint('02-compare');
+    for (const [example, action] of [
+      ['Scan', 'Run example'], ['Compare', 'Run example'],
+      ['Policy', 'Privacy audit + project policy'], ['UID integrity', 'Privacy audit + UID checks'],
+      ['Vendor', 'Privacy audit + scanner inventory'],
+    ]) {
       await click('New audit');
-      document.querySelector('.examples').open = true;
-      await click(example);
+      await mode(example === 'Compare' ? 1 : 0);
+      if (action !== 'Run example') await click('More examples');
+      await click(action);
       await wait(() => document.querySelector('.findings-heading'), `${example} results`);
       if (document.querySelector('[role="alert"]')) throw new Error('Unexpected error in audit');
-      const finding = document.querySelector('.finding');
-      if (finding) finding.open = true;
+      await wait(() => document.querySelector('.issue-list button'), 'issue group');
       window.scrollTo(0, 0);
       await checkpoint(`03-${example.toLowerCase().replaceAll(' ', '-')}`);
     }
@@ -60,11 +73,11 @@
     await click('Findings');
     const search = document.querySelector('input[aria-label="Find runs"]');
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-    setValue.call(search, 'vendor'); search.dispatchEvent(new Event('input', {bubbles: true}));
-    await wait(() => document.querySelectorAll('.run-list button').length === 1, 'filtered history');
+    setValue.call(search, 'scanner inventory'); search.dispatchEvent(new Event('input', {bubbles: true}));
+    await wait(() => document.querySelectorAll('.run-select').length === 1, 'filtered history');
     await checkpoint('04-filtered-history');
     setValue.call(search, ''); search.dispatchEvent(new Event('input', {bubbles: true}));
-    await wait(() => document.querySelectorAll('.run-list button').length === 5, 'restored history');
+    await wait(() => document.querySelectorAll('.run-select').length === 5, 'restored history');
     await click('Settings'); window.scrollTo(0, 0);
     const theme = document.querySelector('select');
     theme.value = 'dark'; theme.dispatchEvent(new Event('change', {bubbles: true}));

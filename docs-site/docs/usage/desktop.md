@@ -34,9 +34,7 @@ these workflows.
 4. Select the run in the sidebar and review **Findings**, **Reports**, and **Log**.
 5. When the audit finishes, use **File > Save Project** to save the session.
 
-For a first look without patient data, open **Load example data** beside
-**DICOM inputs** and select **Privacy audit**. It generates the same synthetic
-DICOM fixtures used by the automated tests and starts a run.
+To try the selected audit without patient data, select **Run example**.
 
 [![Privacy audit setup with the primary privacy example and secondary examples for optional checks.](/img/desktop-setup.png)](/img/desktop-setup.png)
 
@@ -118,7 +116,7 @@ See [Project policies](policies.md) for rule syntax.
 
 Select a run in the left sidebar. All result tabs refer to that selected run.
 
-- **Findings** lists the checks requiring attention.
+- **Findings** groups issues across the whole run. Select an issue to see affected files.
 - **Reports** previews HTML, sortable and paginated CSV tables, and expandable
   JSON. Large JSON files may require export rather than an inline preview.
 - **Log** shows recorded parameters, timestamps, events, threads, files read,
@@ -128,6 +126,16 @@ Select a run in the left sidebar. All result tabs refer to that selected run.
 
 *The report separates the audit name and enabled checks from its outcome.
 Errors in this example are expected findings, not an application failure.*
+
+For repeat audits, choose **Compare with earlier run** in Findings. Counts
+show resolved, persistent and new findings by file, rule, tag and severity.
+Use complete runs from the same version with the same paths, checks and
+pairing CSV. Matching paths do not prove that the files correspond.
+
+For a handoff, select **summary.json** in Reports and choose **Save copy**.
+This aggregate report omits filenames, metadata values and policy names.
+Review the counts and outstanding issues before sharing. Examples do not
+produce this export.
 
 Reports shows only that run's artifacts. Generated example policies and pairing
 manifests appear under **Example inputs**. **Save copy** exports a report to a
@@ -196,8 +204,10 @@ the app.
 **View** opens Audit Setup, Project Policy, Findings, Reports, or Job Log.
 **Help** provides Documentation, Report an Issue, and Check for Updates.
 **Check for Updates** contacts GitHub only when selected and compares your Desktop
-version with the latest public stable release. It sends no DICOM data or reports
-and does not download or install updates automatically.
+version with the latest public stable release. It sends no DICOM data or reports.
+If **Install and restart** appears, save your project and finish active audits
+first. Desktop verifies the update signature before installation. Otherwise,
+choose **Open Downloads** to install manually.
 Reporting an issue opens GitHub; it does not automatically attach data or logs.
 
 The native shell starts an authenticated FastAPI service on loopback. It calls

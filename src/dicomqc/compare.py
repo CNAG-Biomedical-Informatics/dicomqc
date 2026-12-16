@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import csv
 import os
+import re
+from datetime import datetime
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -97,6 +99,7 @@ def _inventory(root: Path) -> set[str]:
 def compare_datasets(
     source: Path, candidate: Path, manifest: Path, *, backend: DicomBackend | None = None,
     policy: Policy | None = None,
+    longitudinal: bool = False,
     threads: int = DEFAULT_THREADS,
     progress=None,
 ) -> ComparisonResult:
@@ -118,6 +121,7 @@ def compare_datasets(
     skipped: dict[str, str] = {}
     records = []
     mappings = []
+    visits = []
     readable_pairs = 0
 
     def error(rule: str, reference: str, message: str, recommendation: str) -> None:
@@ -156,6 +160,8 @@ def compare_datasets(
         readable_pairs += int(inspection.readable)
         if inspection.mapping is not None:
             mappings.append(inspection.mapping)
+            if longitudinal:
+                visits.append((*inspection.mapping, inspection.visit))
         emit(progress, "reading", number, len(pairs))
 
     emit(progress, "relationships", len(pairs), len(pairs))
@@ -172,12 +178,13 @@ def compare_datasets(
             error("pseudonym_collision", reference, "Multiple source patients share one output PatientID.",
                   "Assign a distinct pseudonym to each source patient.")
 
+    extra = _check_visits(visits, findings) if longitudinal else {}
     return ComparisonResult(
         profile_id=COMPARE_PROFILE, records=records, findings=findings, skipped_files=skipped,
         policy={"id": policy.id, "sha256": policy.sha256} if policy else None,
         comparison={"source_files": len(inventories[0]), "candidate_files": len(inventories[1]),
                     "manifest_pairs": len(pairs), "readable_pairs": readable_pairs,
-                    "identity_pairs_checked": len(mappings)},
+                    "identity_pairs_checked": len(mappings), **extra},
     )
 
 
@@ -188,6 +195,7 @@ class _PairInspection:
     skipped: dict[str, str]
     mapping: tuple[tuple[str, str], str, str] | None
     readable: bool
+    visit: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -242,6 +250,7 @@ def _inspect_pair(
     if before is None or after is None:
         return _PairInspection(tuple(local_records), tuple(local_findings), local_skipped, None, False)
     reference = f"pair-{number:06d}/candidate"
+    local_findings.extend(_residual_ids(before, after, reference))
     if not before.patient_id or not after.patient_id:
         pair_error("missing_patient_id", reference, "A paired file has no usable PatientID.",
                    "Supply PatientID on both sides so identity consistency can be checked.")
@@ -252,7 +261,75 @@ def _inspect_pair(
     if before.patient_id == after.patient_id:
         pair_error("unchanged_patient_id", reference, "PatientID was not changed.",
                    "Verify the de-identification process replaces the source identifier.")
-    return _PairInspection(tuple(local_records), tuple(local_findings), local_skipped, mapping, True)
+    visit = (before.study_uid, after.study_uid, before.series_uid, after.series_uid,
+             _field(before, "StudyDate"), _field(after, "StudyDate"))
+    return _PairInspection(tuple(local_records), tuple(local_findings), local_skipped, mapping, True, visit)
+
+
+def _field(record, keyword):
+    return next((str(t.raw_value or "").strip() for t in record.tags.values()
+                 if not t.is_nested and t.keyword == keyword), "")
+
+
+def _residual_ids(before, after, reference):
+    for label, value in (("PatientID", before.patient_id),
+                         ("AccessionNumber", _field(before, "AccessionNumber"))):
+        if not value or sum(c.isalnum() for c in value) < 4:
+            continue
+        pattern = re.compile(r"(?<![^\W_])" + re.escape(value) + r"(?![^\W_])", re.I)
+        for tag in after.tags.values():
+            if tag.vr not in {"LO", "SH", "LT", "ST", "UT", "UC", "PN"} or tag.raw_value is None:
+                continue
+            if (label == tag.keyword == "PatientID" and not tag.is_nested
+                    and value == after.patient_id):
+                continue  # Reported separately as unchanged_patient_id.
+            if pattern.search(str(tag.raw_value)):
+                field_name = tag.tag if tag.is_private else tag.keyword
+                yield Finding(
+                    rule_id=f"{COMPARE_PROFILE}.residual_{label}", profile_id=COMPARE_PROFILE,
+                    severity=Severity.ERROR, path=reference, tag=tag.tag, keyword=field_name,
+                    value_state=tag.value_state,
+                    message=f"{field_name} contains a match for the source {label}.",
+                    recommendation="Review the match locally and remove residual identifiers upstream.",
+                )
+
+
+def _check_visits(visits, findings):
+    shifts = defaultdict(set)
+    studies = defaultdict(set)
+    series = defaultdict(set)
+    checked = 0
+    for identity, _, ref, (study, out_study, seq, out_seq, start, end) in visits:
+        if study and out_study:
+            studies[0, study].add(out_study)
+            studies[1, out_study].add(study)
+        if seq and out_seq:
+            series[0, seq].add(out_seq)
+            series[1, out_seq].add(seq)
+        try:
+            if not re.fullmatch("[0-9]{8}", start) or not re.fullmatch("[0-9]{8}", end):
+                raise ValueError
+            shifts[identity].add(datetime.strptime(end, "%Y%m%d") - datetime.strptime(start, "%Y%m%d"))
+            checked += 1
+        except ValueError:
+            findings.append(Finding(
+                f"{COMPARE_PROFILE}.missing_date", COMPARE_PROFILE, Severity.WARNING, ref,
+                "Cannot check the date shift without two valid StudyDate values.",
+                "Check the dates locally or review the study requirements.",
+            ))
+    for identity, _, ref, (study, out_study, seq, out_seq, *_) in visits:
+        if len(shifts[identity]) > 1:
+            findings.append(_error_finding("date_shift", ref, "StudyDate shifts differ for one patient.",
+                                           "Check intervals across all visits for this patient."))
+        for name, mapping, original, output in (("study", studies, study, out_study),
+                                                 ("series", series, seq, out_seq)):
+            if not original or not output:
+                findings.append(_error_finding(f"missing_{name}_uid", ref,
+                    f"Cannot compare {name} grouping without both UIDs.", "Review missing UIDs locally."))
+            elif len(mapping[0, original]) > 1 or len(mapping[1, output]) > 1:
+                findings.append(_error_finding(f"{name}_mapping", ref,
+                    f"A {name} was split or merged.", "Preserve one-to-one UID mappings."))
+    return {"date_pairs_checked": checked}
 
 
 def _inspect_pair_batch(batch: _ComparisonBatch) -> tuple[_PairInspection, ...]:

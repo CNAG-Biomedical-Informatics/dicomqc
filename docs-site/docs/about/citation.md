@@ -8,14 +8,14 @@ title: Citation
   <span>Citation</span>
   <p>
     Rueda, M. and Gut, I.G. (2026). <em>dicomqc: Auditing privacy risks in
-    de-identified DICOM metadata</em>. Version 0.2.0. Computer software.
+    de-identified DICOM metadata</em>. Version 0.3.0. Computer software.
     <a href="https://github.com/CNAG-Biomedical-Informatics/dicomqc">https://github.com/CNAG-Biomedical-Informatics/dicomqc</a>
   </p>
 </div>
 
 Please cite the software using
 [`CITATION.cff`](https://github.com/CNAG-Biomedical-Informatics/dicomqc/blob/main/CITATION.cff),
-which contains machine-readable metadata for version **0.2.0**. Record the
+which contains machine-readable metadata for version **0.3.0**. Record the
 version actually used in your analysis.
 
 ## Manuscript

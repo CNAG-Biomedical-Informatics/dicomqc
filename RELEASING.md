@@ -87,7 +87,7 @@ and ARM64. Python and the audit engine are bundled.
   one platform or `all`. Download installer/checksum artifacts from the run;
   they are retained for 30 days. Manual runs do not create a GitHub Release.
 - **Stable tags:** every platform must succeed before the workflow creates a
-  draft Release containing five installers and five SHA-256 files. The tag must
+  draft Release containing five installers and one `SHA256SUMS` file. The tag must
   be annotated and match the Python, frontend, and native package versions.
 - **Package checks:** extract AppImages, verify and mount DMGs, or silently
   install NSIS packages; verify the executable architecture; then run the
@@ -103,7 +103,26 @@ Installer checks do not replace manual GUI testing on each platform. The macOS
 ad-hoc signature check is not notarization. The Linux x64 build uses Ubuntu
 22.04; ARM64 uses Ubuntu 24.04, so their system requirements differ.
 
-For 0.2.0, finish the dated changelog and update all version files (including
+## Desktop update signing
+
+Select **Sign Desktop updates** (`signed_updates`) in **Run workflow** to
+build with in-app updates. It defaults to off, even when keys are configured.
+Leave it off for manual downloads. Only an **all** build creates the update feed.
+
+Before the first updater-enabled build, run `npm run tauri -- signer generate -w ~/.tauri/dicomqc.key`
+from `app/`. Keep a secure backup outside Git. Set GitHub Actions variable
+`DICOMQC_UPDATER_PUBLIC_KEY` to the contents of the public .pub file. Set
+Actions secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+to the private key contents and its password. Only build trusted, reviewed tags.
+Keep the same keys across releases. A signed run stops before the build matrix
+if either key is missing.
+
+The manual desktop workflow embeds signatures in `latest.json` and adds two
+macOS .app.tar.gz archives. Keep these assets alongside the five installers
+and SHA256SUMS. Test upgrades from an earlier signed build on each platform.
+Updater signatures are separate from Apple notarization and Windows signing.
+
+Before release, finish the dated changelog and update all version files (including
 `CITATION.cff`) before tagging. Run a manual all-platform build first. This
 workflow does not create or push release tags on your behalf.
 

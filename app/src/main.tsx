@@ -1,16 +1,18 @@
 import React, {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {FolderOpen, FileText, FilePlus2, Plus, History, Settings, Play, X, Download, RefreshCw, Trash2, Search, PanelLeftClose, PanelLeftOpen, Pencil, FlaskConical, ChevronDown, Check, Ellipsis, BookOpen, Github, Clock3, LoaderCircle} from 'lucide-react';
+import {ShieldCheck, GitCompare} from 'lucide-react';
 import {api, auditLabel, currentProject, deleteRun, deleteRuns, newProject, onDesktopMenu, openExternal, openProject, pick, readPolicy, renameRun, report, reveal, saveJobRecord, savePolicyCopy, saveProject, saveReport, syncMenu} from './desktop';
 import type {Input, Job, ProjectDraft, ProjectResult, Results} from './desktop';
-import {artifactLabel, isExampleInput, isHtml, isMultiqcArtifact, isPreviewable, orderedArtifacts} from './reports';
+import {artifactLabel, isExampleInput, isHtml, isMultiqcArtifact, isPreviewable, orderedArtifacts, reportTitle} from './reports';
 import {ReportPreview} from './ReportPreview';
+import {AuditStats, Distribution, IssueList} from './AuditStats';
 import './style.css';
 
 const deletableStatuses = ['completed', 'failed', 'cancelled', 'interrupted'];
 const PolicyEditor = lazy(() => import('./PolicyEditor').then(module => ({default: module.PolicyEditor})));
 const logo = new URL('../../docs-site/static/img/dicomqc-symbol.png', import.meta.url).href;
-const sourceLabels: Record<string, string> = {paths: 'DICOM inputs', source: 'Source folder', candidate: 'Candidate folder', manifest: 'Pairing manifest', policy: 'Project policy'};
+const sourceLabels: Record<string, string> = {paths: 'DICOM inputs', source: 'Original folder', candidate: 'De-identified folder', manifest: 'File pairs', policy: 'Project policy'};
 const documentationUrl = 'https://cnag-biomedical-informatics.github.io/dicomqc/';
 const githubUrl = 'https://github.com/CNAG-Biomedical-Informatics/dicomqc';
 const policyTemplate = `version: 1
@@ -76,6 +78,7 @@ function JobLog({job, saving, onDownload}: {job: Job; saving: boolean; onDownloa
         {parameters && Object.entries(parameters.input_counts).map(([key, count]) => <div key={key}><dt>{sourceLabels[key] || key}</dt><dd>{count.toLocaleString()}</dd></div>)}
         {parameters?.example_files !== undefined && <div><dt>Synthetic files</dt><dd>{parameters.example_files.toLocaleString()}</dd></div>}
         {job.policy && <><div><dt>Policy ID</dt><dd>{job.policy.id}</dd></div><div><dt>Policy SHA-256</dt><dd><code>{job.policy.sha256}</code></dd></div></>}
+        {job.mode === 'compare' && <div><dt>Longitudinal checks</dt><dd>{optionState(parameters?.options.longitudinal)}</dd></div>}
         {(job.mode === 'scan' || job.mode === 'demo') && <><div><dt>UID checks</dt><dd>{optionState(parameters?.options.uid_checks)}</dd></div><div><dt>Scanner inventory</dt><dd>{optionState(parameters?.options.vendor_summary)}</dd></div><div><dt>MultiQC output</dt><dd>{optionState(parameters?.options.multiqc)}</dd></div></>}
       </dl></section>
       <section><h3>Timing</h3><dl className="run-facts">
@@ -97,10 +100,10 @@ function JobLog({job, saving, onDownload}: {job: Job; saving: boolean; onDownloa
 type Capabilities = {default_threads: number; max_threads: number; max_concurrent_jobs: number;
   large_demo: {default_files: number; min_files: number; max_files: number; step_files: number}};
 const defaultLargeDemo = {default_files: 10_000, min_files: 1_000, max_files: 100_000, step_files: 1_000};
-const projectSignature = (mode: string, inputs: Record<string, Input[]>, uid: boolean, vendor: boolean, multiqc: boolean, threads: number, output: string) => JSON.stringify({
+const projectSignature = (mode: string, inputs: Record<string, Input[]>, uid: boolean, vendor: boolean, multiqc: boolean, threads: number, output: string, longitudinal = false) => JSON.stringify({
   mode,
   inputs: Object.fromEntries(Object.entries(inputs).map(([key, values]) => [key, values.map(value => value.display_path || value.name)])),
-  options: {uid_checks: uid, vendor_summary: vendor, multiqc, threads},
+  options: {longitudinal, uid_checks: uid, vendor_summary: vendor, multiqc, threads},
   output,
 });
 
@@ -130,6 +133,9 @@ export function App() {
   const [jobs, setJobs] = useState<Job[]>([]), [selected, setSelected] = useState<string | null>(null);
   const [savedRuns, setSavedRuns] = useState('[]');
   const [results, setResults] = useState<Results | null>(null), [offset, setOffset] = useState(0);
+  const [longitudinal, setLongitudinal] = useState(false);
+  const [group, setGroup] = useState<number | null>(null);
+  const [baseline, setBaseline] = useState('');
   const [preview, setPreview] = useState<string | null>(null), [previewError, setPreviewError] = useState(''), [error, setError] = useState('');
   const [busy, setBusy] = useState(false), [ready, setReady] = useState(false), [root, setRoot] = useState('');
   const [projectName, setProjectName] = useState('Untitled'), [projectPath, setProjectPath] = useState<string | null>(null), [savedSignature, setSavedSignature] = useState('');
@@ -157,7 +163,9 @@ export function App() {
   const multiqcArtifacts = (job?.artifacts || []).filter(isMultiqcArtifact);
   const selectedArtifact = reportIndex === null ? undefined : job?.artifacts[reportIndex];
   const visibleJobs = jobs.filter(value => `${runName(value)} ${value.id} ${auditLabel(value)} ${new Date(value.created * 1000).toLocaleString()}`.toLowerCase().includes(runQuery.toLowerCase().trim()));
-  const signature = projectSignature(mode, inputs, uid, vendor, multiqc, threads, root);
+  const signature = projectSignature(mode, inputs, uid, vendor, multiqc, threads, root, longitudinal);
+  const earlier = jobs.filter(j => job && j.mode === job.mode && j.status === 'completed' && j.created < job.created);
+  const previous = earlier.some(j => j.id === baseline) ? baseline : '';
   const projectDirty = Boolean(savedSignature) && signature !== savedSignature;
   const dirty = projectDirty || policyDirty || runSignature(jobs) !== savedRuns;
   const fail = (value: unknown) => setError(typeof value === 'string' ? value : value instanceof Error ? value.message : 'The operation could not be completed.');
@@ -210,11 +218,11 @@ export function App() {
     const request = ++resultsRequest.current;
     setResults(null);
     setResultsError(false);
-    if (!switching && job?.status === 'completed') api<Results>(`/api/v1/jobs/${job.id}/results?offset=${offset}&limit=100`)
+    if (!switching && job?.status === 'completed') api<Results>(`/api/v1/jobs/${job.id}/results?offset=${offset}&limit=100${group === null ? '' : '&group=' + group}${previous ? '&baseline=' + previous : ''}`)
       .then(value => {if (alive && current === epoch.current && request === resultsRequest.current) setResults(value);})
       .catch(() => {if (alive && current === epoch.current && request === resultsRequest.current) setResultsError(true);});
     return () => {alive = false;};
-  }, [selected, job?.status, offset, retry, generation, switching]);
+  }, [selected, job?.status, offset, group, previous, retry, generation, switching]);
   useEffect(() => {
     if (page === 'runs' && tab === 'reports' && !switching && job?.status === 'completed') {
       const first = orderedArtifacts(job.artifacts)[0];
@@ -300,9 +308,9 @@ export function App() {
         mode, inputs: Object.fromEntries(Object.entries(inputs).filter(([key]) =>
           key === 'policy' || (mode === 'scan' ? key === 'paths' : ['source', 'candidate', 'manifest'].includes(key)))
           .map(([key, values]) => [key, values.map(value => value.id)])),
-        options: mode === 'scan' ? {uid_checks: uid, vendor_summary: vendor, multiqc, threads} : {threads},
+        options: mode === 'scan' ? {uid_checks: uid, vendor_summary: vendor, multiqc, threads} : {threads, longitudinal},
       });
-      jobsVersion.current++; setJobs(current => [value, ...current.filter(job => job.id !== value.id)]); setSelected(value.id); setOffset(0); closePreview(); setRunQuery(''); setTab('findings'); setPage('runs');
+      jobsVersion.current++; setJobs(current => [value, ...current.filter(job => job.id !== value.id)]); setSelected(value.id); setOffset(0); setGroup(null); setBaseline(''); closePreview(); setRunQuery(''); setTab('findings'); setPage('runs');
     } catch (cause) {fail(cause);} finally {setBusy(false); operation.current = false;}
   }
   function closePreview() {reportRequest.current++; setPreview(null); setPreviewError(''); setReportIndex(null); setReportBusy(false); setNotice('');}
@@ -318,7 +326,7 @@ export function App() {
     if (value === 'findings' || value === 'reports' || value === 'log') setTab(value);
   }
   function openRun(value: Job) {
-    closePreview(); setRunMenu(null); setSelected(value.id); setOffset(0); setTab('findings'); setPage('runs');
+    closePreview(); setRunMenu(null); setSelected(value.id); setOffset(0); setGroup(null); setBaseline(''); setTab('findings'); setPage('runs');
   }
   async function exportReport(id: string, index: number) {
     if (savePending.current) return;
@@ -352,7 +360,7 @@ export function App() {
     return {
       mode,
       inputs: Object.fromEntries(Object.entries(inputs).map(([key, values]) => [key, values.map(value => value.id)])),
-      options: {uid_checks: uid, vendor_summary: vendor, multiqc, threads},
+      options: {longitudinal, uid_checks: uid, vendor_summary: vendor, multiqc, threads},
     };
   }
   function applyProject(value: ProjectResult, threadLimit = maxThreads) {
@@ -361,9 +369,10 @@ export function App() {
     epoch.current++; policyRequest.current++; closePreview(); jobsVersion.current++;
     setPolicyText(''); setPolicySource(null); setPolicyDirty(false);
     setMode(value.project.mode); setInputs(restored);
+    setLongitudinal(!!value.project.options.longitudinal);
     setUid(value.project.options.uid_checks); setVendor(value.project.options.vendor_summary); setMultiqc(value.project.options.multiqc); setThreads(projectThreads);
-    setRoot(value.output); setProjectPath(value.projectPath); setProjectName(value.name); setJobs([]); setSelected(null); setResults(null); setOffset(0); setRunQuery(''); setPage('new');
-    setSavedSignature(projectSignature(value.project.mode, restored, value.project.options.uid_checks, value.project.options.vendor_summary, value.project.options.multiqc, projectThreads, value.output));
+    setRoot(value.output); setProjectPath(value.projectPath); setProjectName(value.name); setJobs([]); setSelected(null); setResults(null); setOffset(0); setGroup(null); setBaseline(''); setRunQuery(''); setPage('new');
+    setSavedSignature(projectSignature(value.project.mode, restored, value.project.options.uid_checks, value.project.options.vendor_summary, value.project.options.multiqc, projectThreads, value.output, value.project.options.longitudinal));
     setProjectLoaded(true);
     setSavedRuns(runSignature(value.savedJobs || []));
     setNotice(value.missing.length ? `${value.missing.length} saved input ${value.missing.length === 1 ? 'path is' : 'paths are'} unavailable. Select the missing input again before running an audit.` : '');
@@ -403,7 +412,7 @@ export function App() {
         jobsVersion.current++;
         setJobs(current => current.filter(job => job.id !== value.id));
         if (selectedRef.current === value.id) {
-          resultsRequest.current++; setSelected(null); setResults(null); setResultsError(false); setOffset(0); closePreview();
+          resultsRequest.current++; setSelected(null); setResults(null); setResultsError(false); setOffset(0); setGroup(null); setBaseline(''); closePreview();
         }
       }
     } catch (cause) {fail(cause);}
@@ -418,7 +427,7 @@ export function App() {
         jobsVersion.current++;
         setJobs(current => current.filter(value => !removed.has(value.id)));
         if (selectedRef.current && removed.has(selectedRef.current)) {
-          resultsRequest.current++; setSelected(null); setResults(null); setResultsError(false); setOffset(0); closePreview();
+          resultsRequest.current++; setSelected(null); setResults(null); setResultsError(false); setOffset(0); setGroup(null); setBaseline(''); closePreview();
         }
       }
     } catch (cause) {fail(cause);}
@@ -455,6 +464,10 @@ export function App() {
   }, [canRun, canCancel, canFindings, canReports, dirty]);
   const selectedCount = (mode === 'scan' ? inputs.paths?.length || 0 : ['source', 'candidate', 'manifest'].filter(key => inputs[key]?.length).length);
   const tabId = page === 'new' ? 'setup' : page === 'policy' ? 'policy' : page === 'runs' ? tab : null;
+  const tabs: Array<'setup' | 'policy' | 'findings' | 'reports' | 'log'> = ['setup'];
+  if (page === 'policy' || policyDirty) tabs.push('policy');
+  if (job) tabs.push('findings', 'reports', 'log');
+  const showTabs = tabs.length > 1 || page === 'settings';
   menuHandler.current = action => {
     if (action === 'new-project') void replaceProject('new');
     else if (action === 'open-project') void replaceProject('open');
@@ -475,13 +488,13 @@ export function App() {
     <div className="toolbar" role="toolbar" aria-label="Workspace actions">
       <button className="icon" aria-label={navigation ? 'Hide navigation' : 'Show navigation'} title={navigation ? 'Hide navigation' : 'Show navigation'} aria-expanded={navigation} aria-controls="workspace-navigation" onClick={() => setNavigation(value => !value)}>{navigation ? <PanelLeftClose size={18}/> : <PanelLeftOpen size={18}/>}</button>
       <button onClick={() => showTab('setup')}><Plus size={17}/>New audit</button>
-      <span className="toolbar-context">{page === 'runs' && job ? <>{runName(job)} <small>{job.id.slice(0, 8)}</small></> : mode === 'scan' ? 'Scan a dataset' : 'Compare datasets'}</span>
+      <span className="toolbar-context">{page === 'runs' && job ? runName(job) : page === 'settings' ? 'Settings' : page === 'policy' ? 'Project policy' : ''}</span>
     </div>
     <div className={`desktop-body ${navigation ? '' : 'navigation-hidden'}`}>
       {navigation && <aside className="workspace-tree" id="workspace-navigation" aria-label="Workspace navigation">
         <div className="tree-scroll">
-          <section className="source-tree" aria-label="Selected sources"><h2>Sources</h2>
-            {!Object.values(inputs).some(values => values.length) && <p className="tree-empty">No sources selected</p>}
+          {Object.values(inputs).some(values => values.length) && <section className="source-tree" aria-label="Selected sources"><h2>Sources</h2>
+
             {Object.entries(inputs).filter(([, values]) => values.length).map(([key, values]) => <div className="source-group" key={key}><h3>{sourceLabels[key]}</h3>{values.map(value =>
               <button className="tree-source" key={value.id} aria-label={`Edit ${sourceLabels[key]}: ${value.name}`} title={value.display_path || value.name} onClick={() => {
                 if (key !== 'policy') setMode(key === 'paths' ? 'scan' : 'compare');
@@ -490,10 +503,11 @@ export function App() {
               }}>{value.kind === 'directory' ? <FolderOpen size={15}/> : <FileText size={15}/>}<span>{value.name}{value.display_path && <small>{value.display_path}</small>}</span></button>
             )}</div>)}
           </section>
+          }
           <section className="history-tree" aria-label="Run history">
             <div className="history-heading"><h2><button className="tree-heading" onClick={() => showTab('findings')}><History size={15}/>Runs <span>{jobs.length}</span></button></h2><button className="icon delete-runs" aria-label="Delete all runs" title="Delete all inactive runs" aria-busy={deletingAll} disabled={!ready || busy || switching || !jobs.some(value => deletableStatuses.includes(value.status))} onClick={() => void removeAllRuns()}><Trash2 size={15}/></button></div>
-            <label className="run-search"><Search size={15}/><input aria-label="Find runs" placeholder="Find a run..." value={runQuery} onChange={event => setRunQuery(event.target.value)}/></label>
-            <p className="queue-count">{jobs.filter(value => value.status === 'running').length} running · {jobs.filter(value => value.status === 'queued').length} queued</p>
+            {jobs.length > 0 && <label className="run-search"><Search size={15}/><input aria-label="Find runs" placeholder="Find a run..." value={runQuery} onChange={event => setRunQuery(event.target.value)}/></label>}
+            {active > 0 && <p className="queue-count">{jobs.filter(value => value.status === 'running').length} running · {jobs.filter(value => value.status === 'queued').length} queued</p>}
             {!jobs.length && <p className="tree-empty">{ready ? 'No audits yet' : 'Waiting for run history'}</p>}
             {jobs.length > 0 && !visibleJobs.length && <p className="tree-empty">No matching runs</p>}
             <div className="run-list" aria-label="Audit runs">{visibleJobs.map(value => <div className={`run-entry ${selected === value.id ? 'selected' : ''}`} key={value.id}>
@@ -503,7 +517,7 @@ export function App() {
                 <button className="icon" type="button" aria-label="Cancel renaming" title="Cancel renaming" onClick={() => {setRenaming(null); setRenameValue('');}}><X size={15}/></button>
               </form> : <><button className="run-select" aria-pressed={selected === value.id} onClick={() => openRun(value)}>
                 <strong>{runName(value)}</strong><span className={`run-state ${value.status}`}>{auditLabel(value)}</span>
-                <small>{new Date(value.created * 1000).toLocaleString()} · {value.id.slice(0, 8)}</small>
+                <small title={value.id}>{new Date(value.created * 1000).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'})}</small>
               </button><div className="run-menu-shell" onBlur={event => {if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRunMenu(null);}}><button className="icon run-menu-trigger" aria-label={`More actions for ${runName(value)}`} title="Run actions" aria-expanded={runMenu === value.id} aria-haspopup="menu" onClick={() => setRunMenu(current => current === value.id ? null : value.id)}><Ellipsis size={17}/></button>
                 {runMenu === value.id && <div className="run-context-menu" role="menu"><button role="menuitem" onClick={() => {setRunMenu(null); setRenaming(value.id); setRenameValue(runName(value));}}><Pencil size={15}/>Rename</button>{deletableStatuses.includes(value.status) && <button className="delete-action" role="menuitem" aria-busy={deleting === value.id} disabled={!ready || busy || switching} onClick={() => void removeRun(value)}><Trash2 size={15}/>{deleting === value.id ? 'Deleting...' : 'Delete'}</button>}</div>}
               </div></>}
@@ -517,36 +531,43 @@ export function App() {
         </nav>
       </aside>}
       <main className="desktop-content">
-        <div className="workspace-tabs" role="tablist" aria-label="Workspace views">{(['setup', 'policy', 'findings', 'reports', 'log'] as const).map((value, index, all) =>
+        {showTabs && <div className="workspace-tabs" role="tablist" aria-label="Workspace views">{tabs.map((value, index, all) =>
           <button key={value} id={`tab-${value}`} role="tab" disabled={value === 'findings' || value === 'log' ? !canFindings : value === 'reports' ? !canReports : false} aria-selected={tabId === value} aria-controls="workspace-panel" tabIndex={tabId === value || (!tabId && index === 0) ? 0 : -1} onClick={() => showTab(value)} onKeyDown={event => {
             const next = event.key === 'ArrowRight' ? (index + 1) % all.length : event.key === 'ArrowLeft' ? (index + all.length - 1) % all.length : event.key === 'Home' ? 0 : event.key === 'End' ? all.length - 1 : -1;
             if (next >= 0) {event.preventDefault(); let target = next; for (let count = 0; count < all.length; count++) {const button = document.getElementById(`tab-${all[target]}`) as HTMLButtonElement; if (!button.disabled) {showTab(all[target]); button.focus(); break;} target = (target + (event.key === 'ArrowLeft' || event.key === 'End' ? all.length - 1 : 1)) % all.length;}}
           }}>{value[0].toUpperCase() + value.slice(1)}{value === 'policy' && policyDirty ? <span aria-hidden="true"> *</span> : null}</button>
-        )}</div>
+        )}</div>}
         {error && <div className="error" role="alert"><span>{error}</span><button className="icon" aria-label="Dismiss error" title="Dismiss error" onClick={() => setError('')}><X size={16}/></button></div>}
         {connectionError && <div className="error" role="status">{connectionError}</div>}
         {notice && <p className="notice" role="status">{notice}</p>}
-        <div className="workspace-view" ref={workspaceView} id="workspace-panel" role={tabId ? 'tabpanel' : 'region'} aria-labelledby={tabId ? `tab-${tabId}` : 'settings-heading'}>
+        <div className="workspace-view" ref={workspaceView} id="workspace-panel" role={showTabs && tabId ? 'tabpanel' : 'region'} aria-labelledby={!showTabs ? 'setup-title' : tabId ? `tab-${tabId}` : 'settings-heading'}>
           {page === 'new' && <div className="setup-pane">
-            <div className="pane-heading"><h1>Audit setup</h1></div>
+            <div className="pane-heading"><h1 id="setup-title">What do you want to check?</h1></div>
             <div className="mode-tabs audit-mode-selector" role="group" aria-label="Audit mode">
-              <button aria-pressed={mode === 'scan'} onClick={() => {setMode('scan'); setLargeOpen(false);}}><FileText size={19}/><span><strong>Privacy audit</strong><small>DICOM dataset</small></span></button>
-              <button aria-pressed={mode === 'compare'} onClick={() => {setMode('compare'); setLargeOpen(false);}}><FolderOpen size={19}/><span><strong>Dataset comparison</strong><small>Source and candidate datasets</small></span></button>
+              <button aria-pressed={mode === 'scan'} onClick={() => {setMode('scan'); setLargeOpen(false); setExamplesOpen(false); setAdvanced(false);}}><ShieldCheck size={23}/><span><strong>Privacy audit</strong><small>Find identifiers left in de-identified DICOM files.</small><small>One folder or file</small></span></button>
+              <button aria-pressed={mode === 'compare'} onClick={() => {setMode('compare'); setLargeOpen(false); setExamplesOpen(false); setAdvanced(false);}}><GitCompare size={23}/><span><strong>Dataset comparison</strong><small>Check for missing files and inconsistent patient IDs.</small><small>Original and de-identified folders + pairing CSV</small></span></button>
             </div>
-            <section className="setup-section"><div className="setup-section-heading"><h2>{mode === 'scan' ? 'DICOM inputs' : 'Paired datasets'}</h2><button className="example-trigger" aria-expanded={examplesOpen} aria-controls="example-data-scenarios" onClick={() => setExamplesOpen(value => !value)}><FlaskConical size={16}/>Load example data<ChevronDown className={examplesOpen ? 'expanded' : ''} size={15}/></button></div>
-              {examplesOpen && <div className="example-options" id="example-data-scenarios" role="group" aria-label="Example data scenarios">
-                <div><strong>Separate example runs</strong><small>Each selection starts one independent {mode === 'scan' ? 'audit' : 'comparison'} using automated test fixtures</small></div>
-                <div className="scenario-controls">{(mode === 'scan' ? [['scan', 'large'], ['policy', 'uid', 'vendor']] : [['compare']]).map((ids, group) => <div className="scenario-group" key={group}>{group === 1 && <small>Privacy audit with additional checks or inventory</small>}<div className="scenario-buttons">{exampleScenarios.filter(example => ids.includes(example.id)).map(example =>
-                  <button className={`scenario-option ${example.id === 'scan' || example.id === 'compare' ? 'audit-action' : ''}`} key={example.id} aria-label={example.label} aria-describedby={`example-${example.id}-description`} aria-expanded={example.id === 'large' ? largeOpen : undefined} aria-controls={example.id === 'large' ? 'large-cohort-settings' : undefined} disabled={!ready || busy} onClick={() => {if (example.id === 'large') setLargeOpen(value => !value); else {setLargeOpen(false); void submit(example.id);}}}>{example.id !== 'large' && <Play size={13}/>}<span>{example.label}</span><span className="scenario-tooltip" id={`example-${example.id}-description`} role="tooltip">{example.description}</span></button>
+            <section className="setup-section"><div className="setup-section-heading">
+              <h2>{mode === 'scan' ? 'De-identified DICOM files' : 'Files to compare'}</h2>
+              <div className="example-actions">
+                <button className="example-trigger" title="Start an audit with synthetic DICOM files" disabled={!ready || busy || switching || policyDirty} onClick={() => submit(mode)}><FlaskConical size={16}/>Run example</button>
+                {mode === 'scan' && <button className="example-trigger" aria-label="More examples" title="More examples" aria-expanded={examplesOpen} aria-controls="example-data-scenarios" onClick={() => setExamplesOpen(value => !value)}><ChevronDown className={examplesOpen ? 'expanded' : ''} size={16}/></button>}
+              </div>
+            </div>
+              {mode === 'scan' && examplesOpen && <div className="example-options" id="example-data-scenarios" role="group" aria-label="Example data scenarios">
+                <strong>More examples</strong>
+                <div className="scenario-controls">{[['large', 'policy', 'uid', 'vendor']].map(ids => <div className="scenario-group" key={group}><div className="scenario-buttons">{exampleScenarios.filter(example => ids.includes(example.id)).map(example =>
+                  <button className={`scenario-option ${example.id === 'scan' || example.id === 'compare' ? 'audit-action' : ''}`} key={example.id} aria-label={example.label} aria-describedby={`example-${example.id}-description`} aria-expanded={example.id === 'large' ? largeOpen : undefined} aria-controls={example.id === 'large' ? 'large-cohort-settings' : undefined} disabled={!ready || busy || switching || policyDirty} onClick={() => {if (example.id === 'large') setLargeOpen(value => !value); else {setLargeOpen(false); void submit(example.id);}}}>{example.id !== 'large' && <Play size={13}/>}<span>{example.label}</span><span className="scenario-tooltip" id={`example-${example.id}-description`} role="tooltip">{example.description}</span></button>
                 )}</div></div>)}{largeOpen && <div className="large-cohort-settings" id="large-cohort-settings"><label className="large-cohort-size"><span>Large cohort size <output>{largeFiles.toLocaleString()} files</output></span><input aria-label="Large cohort files" type="range" min={largeDemo.min_files} max={largeDemo.max_files} step={largeDemo.step_files} value={largeFiles} onChange={event => setLargeFiles(Number(event.target.value))}/></label><button className="audit-action" disabled={!ready || busy} onClick={() => submit('large')}><Play size={14}/>Run large cohort</button></div>}</div>
               </div>}
-              {mode === 'scan' ? <><div className="actions"><button className="recommended-input" title="Scan all DICOM files in a folder and its subfolders" disabled={!ready || busy || switching} onClick={() => select('paths', true)}><FolderOpen size={16}/>Choose DICOM folder</button><button title="Add one DICOM file for an individual check" disabled={!ready || busy || switching} onClick={() => select('paths', false)}><FileText size={16}/>Add single DICOM file</button></div>{!inputs.paths?.length && <p className="empty-selection">No DICOM data selected</p>}{inputList('paths')}</> :
-                <div className="input-grid">{[['source', 'Source folder', true], ['candidate', 'Candidate folder', true], ['manifest', 'Pairing manifest · CSV', false]].map(([key, label, directory]) => <div className="input-row" key={String(key)}><div><strong>{label}</strong>{!inputs[String(key)]?.length && <small>Not selected</small>}{inputList(String(key))}</div><button aria-label={`Choose ${label}`} disabled={!ready || busy || switching} onClick={() => select(String(key), Boolean(directory))}><FolderOpen size={16}/>Choose</button></div>)}</div>}
+              {mode === 'scan' ? <><div className="actions"><button className="recommended-input" title="Scan all DICOM files in a folder and its subfolders" disabled={!ready || busy || switching} onClick={() => select('paths', true)}><FolderOpen size={16}/>Choose DICOM folder</button><button title="Add one DICOM file for an individual check" disabled={!ready || busy || switching} onClick={() => select('paths', false)}><FileText size={16}/>Add single DICOM file</button></div>{inputList('paths')}</> :
+                <div className="input-grid">{[['source', 'Original folder', true], ['candidate', 'De-identified folder', true], ['manifest', 'File pairs · CSV', false]].map(([key, label, directory]) => <div className="input-row" key={String(key)}><div><strong>{label}</strong>{!inputs[String(key)]?.length && <small>Not selected</small>}{inputList(String(key))}</div><button aria-label={`Choose ${label}`} disabled={!ready || busy || switching} onClick={() => select(String(key), Boolean(directory))}><FolderOpen size={16}/>Choose</button></div>)}</div>}
             </section>
-<details className="advanced-setup" open={mode === 'compare' || advanced} onToggle={event => {if (mode === 'scan') setAdvanced(event.currentTarget.open);}}>
-              <summary hidden={mode !== 'scan'}>Advanced setup{(inputs.policy?.length || policyDirty || uid || vendor) ? <span className="advanced-active">Configured</span> : null}</summary>
+            <details className="advanced-setup" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
+              <summary>Advanced setup{(inputs.policy?.length || policyDirty || (mode === 'scan' ? uid || vendor : longitudinal)) ? <span className="advanced-active">Configured</span> : null}</summary>
             <section className="setup-section policy-setup"><div className="setup-section-heading"><div><h2>Project policy <span>Optional</span></h2><p>Add project-specific metadata requirements to the built-in privacy checks.</p></div><div className="actions"><button disabled={!ready || busy || switching} onClick={createPolicy}><FilePlus2 size={16}/>New policy</button><button disabled={!ready || busy || switching} onClick={() => void choosePolicy()}><FileText size={16}/>Choose YAML</button>{inputs.policy?.[0] && <button onClick={() => void openPolicy(inputs.policy[0])}><Pencil size={16}/>Edit policy</button>}{(inputs.policy?.length || policyDirty) ? <button disabled={busy || switching} title="Continue without a project policy; saved YAML files are kept" onClick={removePolicy}><X size={16}/>Remove policy</button> : null}</div></div>{inputList('policy')}</section>
-            <section className="setup-section"><h2>Checks and outputs</h2><div className="setup-summary"><span>{mode === 'scan' ? 'Core audit' : 'Workflow'} <strong>{mode === 'scan' ? 'Privacy metadata' : 'Dataset comparison'}</strong></span><span>Reports <strong>HTML · JSON · CSV{mode === 'scan' && multiqc ? ' · MultiQC' : ''}</strong></span><span>Processing <strong>{threads} {threads === 1 ? 'thread' : 'threads'} · one active audit</strong></span></div>
+            <section className="setup-section"><h2>Additional checks</h2>
+              {mode === 'compare' && <div className="advanced"><label className="check"><input type="checkbox" checked={longitudinal} onChange={event => setLongitudinal(event.target.checked)}/><span>Check visit intervals and study / series mappings</span></label></div>}
               {mode === 'scan' && <div className="advanced">
                 {mode === 'scan' && <><label className="check"><input type="checkbox" checked={uid} onChange={event => setUid(event.target.checked)}/><span>Check UID syntax and relationships</span></label>
                   <label className="check"><input type="checkbox" checked={vendor} onChange={event => setVendor(event.target.checked)}/><span>Include scanner and private-creator inventory</span></label>
@@ -564,29 +585,55 @@ export function App() {
                   {['queued', 'running'].includes(job.status) && <button disabled={!ready || cancelling === job.id} onClick={() => cancelRun(job.id)}><X size={16}/>{cancelling === job.id ? 'Cancelling...' : 'Cancel audit'}</button>}
                 </div>
               </div>
-              {tab === 'findings' && job.summary && <div className="metrics" aria-label="Audit summary"><span><strong>{job.summary.files_scanned}</strong> files read</span><span className="error-count"><strong>{job.summary.errors}</strong> errors</span><span className="warning-count"><strong>{job.summary.warnings}</strong> warnings</span><span className={job.summary.skipped_files ? 'warning-count' : ''}><strong>{job.summary.skipped_files}</strong> skipped files</span></div>}
+              {tab === 'findings' && group === null && job.summary && <AuditStats summary={job.summary} results={results}/>}
               {job.mode === 'demo' && <p className="demo-context">Synthetic example{tab === 'findings' && job.artifacts.some(name => /(^|\/)before\.json$/i.test(name)) ? ' · Findings: before correction' : ''}</p>}
               {['queued', 'running'].includes(job.status) && <div className="progress"><p className="progress-status" role="status"><strong>{job.status === 'queued' ? <Clock3 size={16} aria-hidden="true"/> : !job.progress?.total ? <LoaderCircle className="progress-spinner" size={16} aria-label="Audit running"/> : null}{job.status === 'queued' ? 'Audit queued' : job.progress ? progressLabels[job.progress.phase] || 'Audit in progress' : 'Starting audit'}</strong><span>{progressDetail(job)}</span></p>{job.status === 'running' && job.progress?.total ? <progress aria-label="Audit progress" max={job.progress.total} value={Math.min(job.progress.completed, job.progress.total)}/> : null}</div>}
               {job.message && <p className="run-message">{job.message}</p>}
               {tab === 'log' && <JobLog job={job} saving={savingRecord} onDownload={() => void exportJobRecord(job.id)}/>}
               {job.status !== 'completed' && tab === 'reports' && <p className="empty-selection">No completed reports available.</p>}
               {job.status === 'completed' && tab === 'findings' && <>
+                {job.mode !== 'demo' && earlier.length > 0 && <label className="run-baseline">Compare with earlier run
+                  <select value={previous} onChange={e => setBaseline(e.target.value)}>
+                    <option value="">None</option>
+                    {earlier.map(j => <option key={j.id} value={j.id}>{runName(j)} · {new Date(j.created * 1000).toLocaleString()}</option>)}
+                  </select>
+                </label>}
                 {results ? <>
-                  <div className="findings-heading"><h2>{results.total_findings ? 'Findings to review' : 'No findings recorded'}</h2><span>{results.total_findings} findings</span></div>
+                  {previous && (results.changes ? <Distribution label="Changes across all findings" segments={[
+                    ['resolved', results.changes.resolved, 'var(--success)'],
+                    ['still present', results.changes.persistent, 'var(--warning)'],
+                    ['new', results.changes.new, 'var(--error)'],
+                  ]}/> : <p className="privacy-warning">Comparison requires complete runs with matching file paths, pairing, version and checks.</p>)}
+                  <div className="findings-heading">
+                    {group !== null ? <button onClick={() => {setGroup(null); setOffset(0);}}>All issues</button> :
+                      <h2>{results.total_findings ? 'What needs attention' : 'No findings recorded'}</h2>}
+                    <span>{results.total_findings.toLocaleString()} {results.total_findings === 1 ? 'finding' : 'findings'}</span>
+                  </div>
                   {!!job.summary?.skipped_files && <p className="privacy-warning">Some files could not be checked. Review audit coverage before sharing data.</p>}
-                  {!results.total_findings && !job.summary?.skipped_files && <p>No findings in the checked metadata. Complete the remaining privacy review before sharing data.</p>}
-                  {Array.from(new Set(results.findings.map(f => JSON.stringify([f.rule_id, f.severity, f.message, f.recommendation])))).map(key => {
-                    const group = results.findings.filter(f => JSON.stringify([f.rule_id, f.severity, f.message, f.recommendation]) === key);
-                    return <details className="finding" key={key}><summary><span className={`severity ${group[0].severity}`}>{group[0].severity}</span><span>{group[0].message}</span><small>{group.length} on this page</small></summary><div className="finding-content"><p>{group[0].recommendation}</p><ul>{group.map((f, i) => <li key={i}><code>{f.path}</code> · {f.keyword}</li>)}</ul></div></details>;
+                  {job.summary?.files_scanned === 0 && <p className="privacy-warning">No readable files. Audit incomplete.</p>}
+                  {!!job.summary?.files_scanned && !results.total_findings && !job.summary?.skipped_files && <p>No findings in the checked metadata. Complete the remaining privacy review before sharing data.</p>}
+                  {results.groups?.length && group === null ? <IssueList issues={results.groups}
+                    total={results.comparison?.manifest_pairs ?? job.summary?.files_scanned ?? 0}
+                    select={index => {setGroup(index); setOffset(0);}}/> : null}
+                  {group !== null && results.findings.length > 0 && <section className="issue-detail">
+                    <h2>{results.findings[0].message}</h2>
+                    <p>{results.findings[0].recommendation}</p>
+                    <h3>{results.comparison ? 'Affected file references' : 'Affected files'}</h3>
+                    <ul>{Array.from(new Set(results.findings.map(row => row.path))).map(path =>
+                      <li key={path}><FileText size={15}/><code>{path}</code></li>)}</ul>
+                  </section>}
+                  {!results.groups && Array.from(new Set(results.findings.map(f => JSON.stringify([f.rule_id, f.severity, f.message, f.recommendation])))).map(key => {
+                    const rows = results.findings.filter(f => JSON.stringify([f.rule_id, f.severity, f.message, f.recommendation]) === key);
+                    return <details className="finding" open={group !== null} key={key}><summary><span className={`severity ${rows[0].severity}`}>{rows[0].severity}</span><span>{rows[0].message}</span><small>{rows.length} on this page</small></summary><div className="finding-content"><p>{rows[0].recommendation}</p><ul>{rows.map((f, i) => <li key={i}><code>{f.path}</code> · {f.keyword}</li>)}</ul></div></details>;
                   })}
-                  {results.total_findings > 100 && <div className="pagination"><button disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - 100))}>Previous</button><span>{offset + 1}–{Math.min(offset + 100, results.total_findings)} of {results.total_findings}</span><button disabled={offset + 100 >= results.total_findings} onClick={() => setOffset(value => value + 100)}>Next</button></div>}
+                  {(!results.groups || group !== null) && results.total_findings > 100 && <div className="pagination"><button disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - 100))}>Previous</button><span>{offset + 1}–{Math.min(offset + 100, results.total_findings)} of {results.total_findings}</span><button disabled={offset + 100 >= results.total_findings} onClick={() => setOffset(value => value + 100)}>Next</button></div>}
                 </> : resultsError ? <div role="alert"><p>Findings could not be loaded.</p><button onClick={() => setRetry(value => value + 1)}><RefreshCw size={16}/>Retry findings</button></div> : <p role="status">Loading findings...</p>}
               </>}
               {job.status === 'completed' && tab === 'reports' && <div className="report-workspace">
                 <div className="report-files" aria-label="Report files">{[false, true].map(exampleInput => {
                   const items = artifacts.filter(({name}) => isExampleInput(name) === exampleInput);
                   return items.length > 0 && <React.Fragment key={String(exampleInput)}><h2>{exampleInput ? 'Example inputs' : 'Reports'} <span>{items.length}</span></h2>{items.map(({name, index}) =>
-                  <button key={name} aria-label={`Select report ${name}`} aria-pressed={reportIndex === index} onClick={() => selectArtifact(job.id, index, name)}><FileText size={16}/><span><strong>{isMultiqcArtifact(name) ? 'MultiQC' : name.split('/').pop()}</strong><small>{isMultiqcArtifact(name) ? `Custom content preview · ${multiqcArtifacts.length} supporting files` : artifactLabel(name)}</small>{!isMultiqcArtifact(name) && <small className="artifact-path">{name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : ''}</small>}</span></button>
+                  <button key={name} title={name} aria-label={`Select report ${name}`} aria-pressed={reportIndex === index} onClick={() => selectArtifact(job.id, index, name)}><FileText size={16}/><span><strong>{reportTitle(name)}</strong><small>{isMultiqcArtifact(name) ? `Overview · ${multiqcArtifacts.length} files` : artifactLabel(name)}</small></span></button>
                 )}</React.Fragment>;
                 })}</div>
                 <section className="report-preview" aria-label="Selected report">
@@ -603,7 +650,7 @@ export function App() {
             <section className="setup-section"><h2>Report outputs</h2><label className="check report-output-setting"><input type="checkbox" aria-label="Export MultiQC custom content" checked={multiqc} onChange={event => setMultiqc(event.target.checked)}/><span><strong>Export MultiQC custom content</strong><small>Creates compatible supporting files for scan audits. MultiQC is not required unless you render a complete dashboard externally.</small></span></label></section>
           </div>}
         </div>
-        {page === 'new' && <div className="setup-action"><div><strong>{selectedCount} {mode === 'scan' ? 'inputs selected' : 'of 3 required inputs selected'}</strong><small>{policyDirty ? 'Save edited policy before running' : mode === 'scan' ? 'Privacy metadata audit · Files remain unchanged' : 'Source · Candidate · Pairing manifest'}</small></div><button className="primary" disabled={!canRun} onClick={() => submit()}>{active ? <Clock3 size={16}/> : <Play size={16}/>} {active ? 'Queue audit' : mode === 'scan' ? 'Run privacy audit' : 'Run comparison'}</button></div>}
+        {page === 'new' && <div className="setup-action"><div><strong>{selectedCount} {mode === 'scan' ? 'selected' : 'of 3 required inputs selected'}</strong><small>{policyDirty ? 'Save edited policy before running' : mode === 'scan' ? 'Original files stay unchanged' : 'Two folders and a file pairing CSV'}</small></div><button className="primary" disabled={!canRun} onClick={() => submit()}>{active ? <Clock3 size={16}/> : <Play size={16}/>} {active ? 'Queue audit' : mode === 'scan' ? 'Run privacy audit' : 'Run comparison'}</button></div>}
       </main>
     </div>
     <div className="taskbar"><strong>Tasks</strong><span>{active ? `${jobs.filter(value => value.status === 'running').length} running · ${jobs.filter(value => value.status === 'queued').length} queued` : 'No active audits'}</span>{jobs.find(value => value.status === 'running')?.progress && <span className="task-phase">{jobs.find(value => value.status === 'running')?.progress?.phase}</span>}</div>

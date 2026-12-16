@@ -187,6 +187,8 @@ class Jobs:
                   if key in {"paths", "source", "candidate", "manifest", "policy"}
                   and isinstance(values, list) and values}
         safe_options = {}
+        if request["mode"] == "compare":
+            safe_options["longitudinal"] = options.get("longitudinal") is True
         for key in ("uid_checks", "vendor_summary", "multiqc", "threads"):
             value = options.get(key)
             if isinstance(value, bool) and key != "threads":

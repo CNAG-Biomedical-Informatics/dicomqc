@@ -51,6 +51,8 @@ struct ProjectDraft {
 #[serde(deny_unknown_fields)]
 struct ProjectOptions {
     uid_checks: bool,
+    #[serde(default)]
+    longitudinal: bool,
     vendor_summary: bool,
     multiqc: bool,
     #[serde(default = "default_threads")]
@@ -331,6 +333,7 @@ fn current_project(app: tauri::AppHandle) -> Result<Value, String> {
         inputs: BTreeMap::new(),
         options: ProjectOptions {
             uid_checks: false,
+            longitudinal: false,
             vendor_summary: false,
             multiqc: false,
             threads: default_threads(),
@@ -560,6 +563,7 @@ async fn new_project(app: tauri::AppHandle) -> Result<Value, String> {
             inputs: BTreeMap::new(),
             options: ProjectOptions {
                 uid_checks: false,
+                longitudinal: false,
                 vendor_summary: false,
                 multiqc: false,
                 threads: default_threads(),
@@ -743,6 +747,69 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+fn check_for_updates(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let (message, latest) = release_check::check(env!("CARGO_PKG_VERSION"))?;
+    let key = option_env!("DICOMQC_UPDATER_PUBLIC_KEY").unwrap_or("").trim();
+    let supported = !cfg!(debug_assertions) && !key.is_empty()
+        && (!cfg!(target_os = "linux") || app.env().appimage.is_some());
+    let Some(latest) = latest.filter(|_| supported) else {
+        if app.dialog().message(message).title("dicomqc updates")
+            .buttons(MessageDialogButtons::OkCancelCustom("Open Downloads".into(), "Close".into()))
+            .blocking_show() {
+            open_external(release_check::DOWNLOADS.to_owned())?;
+        }
+        return Ok(());
+    };
+    let endpoint = format!("{}/download/v{latest}/latest.json", release_check::DOWNLOADS);
+    let updater = app.updater_builder()
+        .pubkey(key)
+        .endpoints(vec![endpoint.parse().map_err(|_| "Invalid update address.")?])
+        .map_err(|_| "Invalid update address.")?
+        .timeout(std::time::Duration::from_secs(30))
+        .build().map_err(|_| "Could not initialize the updater.")?;
+    let mut update = tauri::async_runtime::block_on(updater.check())
+        .map_err(|_| "No update package is available for this computer.")?
+        .ok_or("No matching update was found.")?;
+    if update.version != latest || !release_check::matching_asset(
+        update.download_url.as_str(), &latest, std::env::consts::OS, std::env::consts::ARCH,
+    ) {
+        return Err("Update does not match the published release.".into());
+    }
+    let state = app.state::<Desktop>();
+    let ready = || {
+        if state.dirty.load(Ordering::SeqCst) || state.quitting.load(Ordering::SeqCst)
+            || with_engine(app, Engine::has_active)? {
+            return Err("Finish active audits and save the project before updating.".to_owned());
+        }
+        Ok(())
+    };
+    ready()?;
+    if !app.dialog().message(format!("Update dicomqc from {} to {latest}?\n\nThe app will download the update, verify its signature and restart.", update.current_version))
+        .title("Update available")
+        .buttons(MessageDialogButtons::OkCancelCustom("Install and restart".into(), "Later".into()))
+        .blocking_show() {
+        return Ok(());
+    }
+    update.timeout = Some(std::time::Duration::from_secs(600));
+    let bytes = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
+        .map_err(|_| "Download or signature verification failed. Nothing was installed.")?;
+    let window = app.get_webview_window("main").ok_or("Window unavailable.")?;
+    window.set_enabled(false).map_err(|_| "Cannot prepare the window for restart.")?;
+    let result = ready().and_then(|_| {
+        // Windows launches NSIS and exits directly, bypassing normal exit cleanup.
+        #[cfg(target_os = "windows")]
+        state.engine.lock().map_err(|_| "Cannot stop the local service.")?.stop();
+        update.install(bytes).map_err(|_| "Installation failed. Restart dicomqc and try again.".to_owned())
+    });
+    if let Err(error) = result {
+        let _ = window.set_enabled(true);
+        return Err(error);
+    }
+    state.quitting.store(true, Ordering::SeqCst);
+    app.restart()
+}
+
 fn request_exit(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<Desktop>() else {
         app.exit(0);
@@ -829,6 +896,7 @@ mod project_tests {
             inputs: BTreeMap::from([("paths".into(), vec![root.join("study")])]),
             options: ProjectOptions {
                 uid_checks: true,
+                longitudinal: true,
                 vendor_summary: false,
                 multiqc: true,
                 threads: 8,
@@ -904,6 +972,7 @@ fn main() {
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data = app.path().app_local_data_dir()?;
             #[cfg(all(feature = "native-smoke", target_os = "linux"))]
@@ -1071,14 +1140,11 @@ fn main() {
                 }
                 let app = app.clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    let message = release_check::check(env!("CARGO_PKG_VERSION"))
-                        .unwrap_or_else(|error| format!("Could not check for updates. {error}\n\nTry again later. Downloads: {}", release_check::DOWNLOADS));
-                    let open_downloads = app.dialog().message(message).title("dicomqc updates")
-                        .buttons(MessageDialogButtons::OkCancelCustom("Open Downloads".into(), "Close".into()))
-                        .blocking_show();
-                    if open_downloads {
-                        if let Err(error) = open_external(release_check::DOWNLOADS.to_owned()) {
-                            app.dialog().message(error).title("dicomqc updates").blocking_show();
+                    if let Err(error) = check_for_updates(&app) {
+                        if app.dialog().message(error).title("dicomqc updates")
+                            .buttons(MessageDialogButtons::OkCancelCustom("Open Downloads".into(), "Close".into()))
+                            .blocking_show() {
+                            let _ = open_external(release_check::DOWNLOADS.to_owned());
                         }
                     }
                     app.state::<Desktop>().checking_updates.store(false, Ordering::SeqCst);

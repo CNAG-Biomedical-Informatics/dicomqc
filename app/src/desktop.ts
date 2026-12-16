@@ -4,19 +4,23 @@ import {listen} from '@tauri-apps/api/event';
 export type Input = {id: string; name: string; kind: string; display_path?: string};
 export type RunEvent = {at: number; event: string};
 export type RunParameters = {input_counts: Record<string, number>; options: {
-  uid_checks?: boolean; vendor_summary?: boolean; multiqc?: boolean; threads?: number}; example_files?: number};
+  longitudinal?: boolean; uid_checks?: boolean; vendor_summary?: boolean; multiqc?: boolean; threads?: number}; example_files?: number};
 export type Job = {id: string; created: number; mode: string; example: string | null; status: string;
   policy?: {id: string; sha256: string};
   name?: string | null;
-  audit_exit_code: number | null; summary: {errors: number; warnings: number; files_scanned: number; skipped_files: number} | null;
+  audit_exit_code: number | null; summary: {errors: number; warnings: number; info?: number; files_scanned: number; skipped_files: number} | null;
   artifacts: string[]; message: string | null; progress?: {phase: string; completed: number; total: number | null};
   log?: RunEvent[]; parameters?: RunParameters};
 export type Finding = {rule_id: string; severity: string; path: string; keyword: string; message: string; recommendation: string};
-export type Results = {findings: Finding[]; total_findings: number};
+export type Results = {findings: Finding[]; total_findings: number;
+  affected_files?: number;
+  comparison?: {manifest_pairs: number; readable_pairs: number; date_pairs_checked?: number};
+  groups?: {severity: string; message: string; rule: string; keyword?: string; count: number; files: number}[];
+  changes?: {resolved: number; persistent: number; new: number} | null};
 export type ProjectDraft = {mode: 'scan' | 'compare'; inputs: Record<string, string[]>;
-  options: {uid_checks: boolean; vendor_summary: boolean; multiqc: boolean; threads: number}};
+  options: {longitudinal?: boolean; uid_checks: boolean; vendor_summary: boolean; multiqc: boolean; threads: number}};
 export type ProjectResult = {projectPath: string | null; output: string; name: string; savedJobs?: Job[]; project: {mode: 'scan' | 'compare'; inputs: Record<string, Input[]> | null;
-  options: {uid_checks: boolean; vendor_summary: boolean; multiqc: boolean; threads: number}}; missing: string[]};
+  options: {longitudinal?: boolean; uid_checks: boolean; vendor_summary: boolean; multiqc: boolean; threads: number}}; missing: string[]};
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   if (!isTauri()) throw new Error('Launch dicomqc as a native desktop application.');
@@ -48,6 +52,6 @@ export async function syncMenu(state: {canRun: boolean; canCancel: boolean; canF
 
 export function auditLabel(job: Job): string {
   if (job.status !== 'completed') return job.status[0].toUpperCase() + job.status.slice(1);
-  if (job.summary?.skipped_files) return 'Audit incomplete';
+  if (job.summary?.skipped_files || job.summary?.files_scanned === 0) return 'Audit incomplete';
   return job.audit_exit_code === 2 ? 'Errors require attention' : job.audit_exit_code === 1 ? 'Warnings require review' : job.audit_exit_code === 0 ? 'Checks passed' : 'Audit completed';
 }

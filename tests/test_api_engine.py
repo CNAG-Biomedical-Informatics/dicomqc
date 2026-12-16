@@ -19,6 +19,20 @@ from test_api import AUTH, LOCAL, TOKEN
 from test_api_lifecycle import DEMO, stopped_jobs
 
 
+def test_whole_run_review():
+    from dicomqc.api.review import review_page, changes
+    row = {"path": "one", "rule_id": "id", "message": "Identifier", "severity": "error"}
+    previous = {"findings": [row, dict(row, path="two")], "scope_hash": "a"}
+    current = {"findings": [row] * 101 + [dict(row, rule_id="other")], "scope_hash": "a"}
+    assert changes(previous, current) == {"resolved": 1, "persistent": 1, "new": 101}
+    assert changes(previous, dict(current, scope_hash="b")) is None
+    page = review_page(current, 100, 100, 0)
+    assert page["groups"][0]["files"] == 1
+    assert page["affected_files"] == 1
+    assert page["total_findings"] == 101
+    assert page["findings"] == [row]
+
+
 @pytest.mark.parametrize("example", ["scan", "compare", "policy", "uid", "vendor"])
 def test_worker_publishes_complete_demo_atomically(tmp_path, example):
     jobs = stopped_jobs(tmp_path)

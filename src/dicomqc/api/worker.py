@@ -15,6 +15,7 @@ from dicomqc.compare import compare_datasets
 from dicomqc.execution import _load_requested_policy, validate_audit_inputs
 from dicomqc.reports import write_csv, write_html, write_json as report_json, write_multiqc
 from dicomqc.reports.json import result_to_dict
+from dicomqc.reports.summary import write_summary
 from dicomqc.scanner import scan_paths
 from dicomqc.parallel import DEFAULT_THREADS
 
@@ -77,6 +78,7 @@ def execute(directory: Path) -> None:
         progress({"phase": "discovery", "completed": 0, "total": None})
         if request["mode"] == "compare":
             result = compare_datasets(*paths, refs["manifest"][0], policy=policy,
+                                      longitudinal=options.get("longitudinal", False),
                                       threads=options.get("threads", DEFAULT_THREADS), progress=progress)
         else:
             result = scan_paths(paths, policy=policy, uid_checks=options["uid_checks"],
@@ -84,11 +86,28 @@ def execute(directory: Path) -> None:
                                 threads=options.get("threads", DEFAULT_THREADS), progress=progress)
         progress({"phase": "reports", "completed": 0, "total": None})
         report_json(result, stage / "report.json")
+        write_summary(result, stage / "summary.json")
         write_csv(result, stage / "findings.csv")
         write_html(result, stage / "report.html")
         if options["multiqc"]:
             write_multiqc(result, stage / "multiqc")
         payload, code = result_to_dict(result), result.exit_code()
+        # Match runs by complete inventory and rule set. Pair ordinals alone are unstable.
+        if result.files_scanned and not result.skipped_files:
+            scope = hashlib.sha256()
+            scope.update(str((payload["tool"]["version"], result.profile_id, result.policy,
+                              bool(options.get("uid_checks")), bool(options.get("longitudinal")))).encode())
+            for path in sorted(str(record.path) for record in result.records):
+                scope.update(b"\0" + os.fsencode(path))
+            if request["mode"] == "compare":
+                for path in paths:
+                    scope.update(b"\0" + os.fsencode(path))
+                scope.update(refs["manifest"][0].read_bytes())
+            if request["mode"] == "scan" or all(
+                count == result.files_scanned for key, count in result.comparison.items()
+                if key in {"manifest_pairs", "readable_pairs", "source_files", "candidate_files"}
+            ):
+                payload["scope_hash"] = scope.hexdigest()
     # JSON exports retain documented CLI semantics; live responses never return raw record context.
     workspace()
     payload.pop("records", None)

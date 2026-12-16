@@ -168,6 +168,17 @@ def collect(platform: str, root: Path = ROOT) -> Path:
     destination = root / "build/installers" / f"dicomqc-{version}-{platform}{suffix}"
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(files[0], destination)
+    if os.environ.get("DICOMQC_UPDATER_PUBLIC_KEY"):
+        package = files[0]
+        target = destination
+        if bundle == "dmg":
+            archives = list((package.parent.parent / "macos").glob("*.app.tar.gz"))
+            if len(archives) != 1:
+                raise ValueError("Expected a single macOS update archive")
+            package = archives[0]
+            target = destination.with_suffix(".app.tar.gz")
+            shutil.copy2(package, target)
+        shutil.copy2(str(package) + ".sig", str(target) + ".sig")
     digest = hashlib.sha256()
     with destination.open("rb") as handle:
         for block in iter(lambda: handle.read(1024 * 1024), b""):

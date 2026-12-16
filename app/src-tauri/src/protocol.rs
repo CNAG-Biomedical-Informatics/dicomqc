@@ -61,13 +61,19 @@ pub fn allowed(path: &str, method: &str, body: &Value) -> bool {
         let Some((key, raw)) = pair.split_once('=') else {
             return false;
         };
-        if !seen.insert(key) || raw.is_empty() || !raw.bytes().all(|c| c.is_ascii_digit()) {
+        if !seen.insert(key) {
+            return false;
+        }
+        if key == "baseline" && valid_id(raw) {
+            continue;
+        }
+        if raw.is_empty() || !raw.bytes().all(|c| c.is_ascii_digit()) {
             return false;
         }
         let Ok(value) = raw.parse::<u64>() else {
             return false;
         };
-        if !matches!(key, "offset" | "limit") || (key == "limit" && !(1..=500).contains(&value)) {
+        if !matches!(key, "offset" | "limit" | "group") || (key == "limit" && !(1..=500).contains(&value)) {
             return false;
         }
     }
@@ -88,6 +94,7 @@ mod tests {
             "/api/v1/jobs",
             &root,
             &format!("{root}/results?offset=100&limit=100"),
+            &format!("{root}/results?group=0&baseline={}", "b".repeat(32)),
         ] {
             assert!(allowed(path, "GET", &Value::Null), "{path}");
         }

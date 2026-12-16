@@ -36,7 +36,7 @@ before running an audit. See [policy syntax](policies.md) for supported rules.
 
 ## Example configurations
 
-Under Privacy audit, **Load example data** offers separate examples with a
+In Privacy audit, the arrow beside **Run example** offers examples with a
 policy, UID checks, or scanner inventory. Each starts a run using its own
 configuration, not the policy selected in Setup. Inspect its reports and log
 to see what was enabled.

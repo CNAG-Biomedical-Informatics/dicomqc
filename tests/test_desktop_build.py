@@ -43,6 +43,7 @@ def test_release_checksum_manifest(tmp_path, invalid):
     result = subprocess.run(
         ["bash", "-c", verification + '\nprintf "%s\\n" "${assets[@]}"'],
         cwd=tmp_path, capture_output=True, text=True,
+        env={**os.environ, "SIGNED_UPDATES": "false", "DICOMQC_UPDATER_PUBLIC_KEY": "configured"},
     )
     if invalid:
         assert result.returncode != 0
@@ -53,6 +54,29 @@ def test_release_checksum_manifest(tmp_path, invalid):
             f"{expected[name]}  {name}\n" for name in names
         )
         assert result.stdout.splitlines()[-6:] == names + ["SHA256SUMS"]
+
+
+@pytest.mark.skipif(not shutil.which("bash") or not shutil.which("sha256sum"), reason="Requires Bash and sha256sum")
+def test_signed_update_manifest(tmp_path):
+    workflow = yaml.load((ROOT / ".github/workflows/build-desktop.yml").read_text(), Loader=yaml.BaseLoader)
+    script = workflow["jobs"]["release"]["steps"][-1]["run"].split("if gh release view", 1)[0]
+    for suffix in ("linux-arm64.AppImage", "linux-x64.AppImage", "windows-x64-setup.exe",
+                   "macos-x64.dmg", "macos-arm64.dmg", "macos-x64.app.tar.gz", "macos-arm64.app.tar.gz"):
+        name = "dicomqc-1.0.0-" + suffix
+        (tmp_path / name).write_bytes(b"test")
+        if not suffix.endswith(".dmg"):
+            (tmp_path / (name + ".sig")).write_text("signature")
+        if not suffix.endswith(".gz"):
+            (tmp_path / (name + ".sha256")).write_text(f"{hashlib.sha256(b'test').hexdigest()}  {name}\n")
+    env = {**os.environ, "SIGNED_UPDATES": "true", "VERSION": "1.0.0",
+           "GITHUB_REPOSITORY": "CNAG-Biomedical-Informatics/dicomqc"}
+    subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, check=True)
+    metadata = json.loads((tmp_path / "latest.json").read_text())
+    assert len(metadata["platforms"]) == 5
+    assert metadata["platforms"]["darwin-aarch64"]["url"].endswith("macos-arm64.app.tar.gz")
+    assert "latest.json" in (tmp_path / "SHA256SUMS").read_text()
+    next(tmp_path.glob("*.sig")).unlink()
+    assert subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env).returncode != 0
 
 
 @pytest.fixture
@@ -227,6 +251,24 @@ def test_entry_delegates_arguments(monkeypatch, arguments):
     assert calls == ["freeze", arguments]
 
 
+@pytest.mark.skipif(not shutil.which("bash"), reason="Requires Bash")
+def test_updater_signing_is_opt_in():
+    workflow = yaml.load((ROOT / ".github/workflows/build-desktop.yml").read_text(), Loader=yaml.BaseLoader)
+    option = workflow["on"]["workflow_dispatch"]["inputs"]["signed_updates"]
+    assert option["type"] == "boolean" and option["default"] == "false"
+    guard = workflow["jobs"]["prepare"]["steps"][0]
+    assert guard["if"] == "inputs.signed_updates"
+    for public, private in [("false", "true"), ("true", "false"), ("true", "true")]:
+        result = subprocess.run(["bash", "-c", guard["run"]], env={
+            **os.environ, "HAS_PUBLIC_KEY": public, "HAS_PRIVATE_KEY": private,
+        })
+        assert (result.returncode == 0) == (public == private == "true")
+    for step in workflow["jobs"]["desktop"]["steps"]:
+        for key, value in step.get("env", {}).items():
+            if key.startswith(("TAURI_SIGNING_", "DICOMQC_UPDATER_")):
+                assert "inputs.signed_updates &&" in value and "|| ''" in value
+
+
 def test_workflow_builds_selected_tag_only_on_manual_dispatch():
     # BaseLoader preserves GitHub's "on" key (YAML 1.1 treats it as a boolean).
     workflow = yaml.load((ROOT / ".github/workflows/build-desktop.yml").read_text(), Loader=yaml.BaseLoader)
@@ -252,6 +294,8 @@ def test_workflow_builds_selected_tag_only_on_manual_dispatch():
     assert "--verify-tag --draft" in publish
     assert "Refusing to replace assets on a published release" in publish
     assert "sha256sum --check" in publish
+    if shutil.which("bash"):
+        subprocess.run(["bash", "-n"], input=publish, text=True, check=True)
     assert "permissions" not in job
     steps = job["steps"]
     assert steps[0]["with"]["ref"] == "${{ needs.prepare.outputs.source_sha }}"

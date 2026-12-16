@@ -26,13 +26,13 @@ You do not need to build the app from source.
 Expand **Assets** on the release page. Download the package for your
 computer, not the automatically generated **Source code** archives.
 
-| Computer | Package for 0.2.0 |
+| Computer | Package for 0.3.0 |
 | --- | --- |
-| Mac, Apple Silicon (M-series) | `dicomqc-0.2.0-macos-arm64.dmg` |
-| Mac, Intel | `dicomqc-0.2.0-macos-x64.dmg` |
-| Windows, Intel/AMD 64-bit | `dicomqc-0.2.0-windows-x64-setup.exe` |
-| Linux, Intel/AMD 64-bit | `dicomqc-0.2.0-linux-x64.AppImage` |
-| Linux, ARM64 | `dicomqc-0.2.0-linux-arm64.AppImage` |
+| Mac, Apple Silicon (M-series) | `dicomqc-0.3.0-macos-arm64.dmg` |
+| Mac, Intel | `dicomqc-0.3.0-macos-x64.dmg` |
+| Windows, Intel/AMD 64-bit | `dicomqc-0.3.0-windows-x64-setup.exe` |
+| Linux, Intel/AMD 64-bit | `dicomqc-0.3.0-linux-x64.AppImage` |
+| Linux, ARM64 | `dicomqc-0.3.0-linux-arm64.AppImage` |
 
 **Desktop bundles its Python engine**; you do not need to install Python,
 Node.js, or Rust separately.
@@ -82,7 +82,7 @@ Do not disable Gatekeeper; report unexpected security or damaged-app warnings.
 
 ### Windows
 
-1. Download and run `dicomqc-0.2.0-windows-x64-setup.exe`.
+1. Download and run `dicomqc-0.3.0-windows-x64-setup.exe`.
 2. Follow the installation wizard. The package is configured to install for
    your current user.
 3. Open **dicomqc** from the Start menu when setup finishes.
@@ -109,11 +109,11 @@ Browser downloads may not retain executable permission. From the folder where
 you downloaded the file, enable execution once and launch it:
 
 ```bash
-chmod +x dicomqc-0.2.0-linux-x64.AppImage
-./dicomqc-0.2.0-linux-x64.AppImage
+chmod +x dicomqc-0.3.0-linux-x64.AppImage
+./dicomqc-0.3.0-linux-x64.AppImage
 ```
 
-For ARM64, use `dicomqc-0.2.0-linux-arm64.AppImage` in both commands.
+For ARM64, use `dicomqc-0.3.0-linux-arm64.AppImage` in both commands.
 Neither command needs `sudo`. Keep the AppImage wherever you want to run it;
 settings and working data are stored separately, as described below.
 
@@ -128,7 +128,7 @@ replace system libraries manually.
 ### First audit
 
 Once it is running, try the [Desktop privacy audit example](desktop-privacy.md).
-Use **Load example data** beside **DICOM inputs** to try a synthetic dataset
+Use **Run example** to try a synthetic dataset
 before selecting your own files. Finish the audit and use **File > Save Project**
 to save a `.dicomqc` project wherever you choose.
 

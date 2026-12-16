@@ -1,5 +1,13 @@
 export function isHtml(name: string): boolean {return name.toLowerCase().endsWith('.html');}
 
+export function reportTitle(name: string): string {
+  if (isMultiqcArtifact(name)) return 'MultiQC';
+  if (isExampleInput(name) || /\.yaml$/i.test(name)) return artifactLabel(name).split(' · ')[0];
+  if (name === 'summary.json') return 'Audit summary';
+  if (isHtml(name)) return 'Visual report';
+  return name.endsWith('.csv') ? 'Findings table' : 'Full results';
+}
+
 export function isPreviewable(name: string): boolean {return /\.(html|json|csv|ya?ml)$/i.test(name);}
 
 export function isExampleInput(name: string): boolean {
@@ -13,6 +21,7 @@ export function isMultiqcArtifact(name: string): boolean {
 export function artifactLabel(name: string): string {
   const base = name.split('/').pop() || name;
   const format = base.split('.').pop()?.toUpperCase() || 'File';
+  if (name === 'summary.json') return 'Aggregate summary · JSON';
   if (name === 'example/policy.yaml') return 'Example policy · YAML';
   if (name === 'project-policy.yaml') return 'Project policy · YAML';
   if (name === 'example/pairs.csv') return 'Pairing manifest · CSV';

@@ -121,36 +121,37 @@ describe('audit forms', () => {
   it('requires all compare inputs and excludes scan-only options', async () => {
     await start(); fireEvent.click(screen.getByText('Advanced setup'));
     fireEvent.click(screen.getByLabelText('Check UID syntax and relationships'));
-    fireEvent.click(screen.getByRole('button', {name: 'Dataset comparison Source and candidate datasets'}));
-    for (const [label, id] of [['Source folder', 'source'], ['Candidate folder', 'candidate'], ['Pairing manifest · CSV', 'manifest']]) {
+    fireEvent.click(screen.getByRole('button', {name: /^Dataset comparison Check/}));
+    for (const [label, id] of [['Original folder', 'source'], ['De-identified folder', 'candidate'], ['File pairs · CSV', 'manifest']]) {
       expect((screen.getByRole('button', {name: 'Run comparison'}) as HTMLButtonElement).disabled).toBe(true);
       vi.mocked(desktop.pick).mockResolvedValue({id, name: id, kind: 'file'});
       fireEvent.click(screen.getByRole('button', {name: `Choose ${label}`})); await screen.findByRole('button', {name: `Remove ${id}`});
     }
+    fireEvent.click(screen.getByLabelText(/Check visit intervals/));
     fireEvent.click(screen.getByRole('button', {name: 'Run comparison'}));
     await waitFor(() => expect(desktop.api).toHaveBeenCalledWith('/api/v1/jobs', 'POST', {
-      mode: 'compare', inputs: {source: ['source'], candidate: ['candidate'], manifest: ['manifest']}, options: {threads: 4},
+      mode: 'compare', inputs: {source: ['source'], candidate: ['candidate'], manifest: ['manifest']}, options: {threads: 4, longitudinal: true},
     }));
   });
   it.each(['scan', 'compare', 'policy', 'uid', 'vendor'])('submits the %s example with project report settings', async example => {
     const labels: Record<string, string> = {scan: 'Privacy audit', compare: 'Dataset comparison', policy: 'Privacy audit + project policy', uid: 'Privacy audit + UID checks', vendor: 'Privacy audit + scanner inventory'};
     await start();
-    if (example === 'compare') fireEvent.click(screen.getByRole('button', {name: 'Dataset comparison Source and candidate datasets'}));
-    fireEvent.click(screen.getByText('Load example data'));
-    fireEvent.click(screen.getByRole('button', {name: labels[example]}));
+    if (example === 'compare') fireEvent.click(screen.getByRole('button', {name: /^Dataset comparison Check/}));
+    if (!['scan', 'compare'].includes(example)) fireEvent.click(screen.getByLabelText('More examples'));
+    fireEvent.click(screen.getByRole('button', {name: ['scan', 'compare'].includes(example) ? 'Run example' : labels[example]}));
     await waitFor(() => expect(desktop.api).toHaveBeenCalledWith('/api/v1/jobs', 'POST', {mode: 'demo', example, options: {multiqc: false, threads: 4}}));
   });
   it('shows only example data that belongs to the selected audit mode', async () => {
-    await start(); fireEvent.click(screen.getByText('Load example data'));
-    expect(screen.getByRole('button', {name: 'Privacy audit'})).toBeTruthy();
+    await start(); fireEvent.click(screen.getByLabelText('More examples'));
+    expect(screen.getByRole('button', {name: 'Large privacy audit'})).toBeTruthy();
     expect(screen.queryByRole('button', {name: 'Dataset comparison'})).toBeNull();
-    fireEvent.click(screen.getByRole('button', {name: 'Dataset comparison Source and candidate datasets'}));
-    expect(screen.getByRole('button', {name: 'Dataset comparison'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: /^Dataset comparison Check/}));
+    expect(screen.getByRole('button', {name: 'Run example'})).toBeTruthy();
     expect(screen.queryByRole('button', {name: 'Privacy audit'})).toBeNull();
     expect(screen.queryByRole('button', {name: 'Large privacy audit'})).toBeNull();
   });
   it('submits the selected large cohort size', async () => {
-    await start(); fireEvent.click(screen.getByText('Load example data'));
+    await start(); fireEvent.click(screen.getByLabelText('More examples'));
     expect(screen.queryByLabelText('Large cohort files')).toBeNull();
     fireEvent.click(screen.getByRole('button', {name: 'Large privacy audit'}));
     const size = screen.getByLabelText('Large cohort files') as HTMLInputElement;
@@ -166,9 +167,9 @@ describe('audit forms', () => {
     await start(); fireEvent.click(screen.getByRole('button', {name: 'Settings'}));
     fireEvent.click(screen.getByLabelText('Export MultiQC custom content'));
     fireEvent.click(screen.getByRole('tab', {name: 'Setup'}));
-    fireEvent.click(screen.getByRole('button', {name: 'Dataset comparison Source and candidate datasets'}));
-    fireEvent.click(screen.getByText('Load example data'));
-    fireEvent.click(screen.getByRole('button', {name: 'Dataset comparison'}));
+    fireEvent.click(screen.getByRole('button', {name: /^Dataset comparison Check/}));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Run example'}));
     await waitFor(() => expect(desktop.api).toHaveBeenCalledWith('/api/v1/jobs', 'POST', {
       mode: 'demo', example: 'compare', options: {multiqc: true, threads: 4},
     }));
@@ -188,17 +189,17 @@ describe('audit forms', () => {
 
 describe('runs and reports', () => {
   it('keeps an unsuccessful submission editable and prevents duplicate submissions', async () => {
-    await start(); fireEvent.click(screen.getByText('Load example data'));
+    await start();
     const request = deferred<Job>(); vi.mocked(desktop.api).mockReturnValueOnce(request.promise);
-    fireEvent.click(screen.getByRole('button', {name: 'Privacy audit'}));
-    expect((screen.getByRole('button', {name: 'Privacy audit'}) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', {name: 'Run example'}));
+    expect((screen.getByRole('button', {name: 'Run example'}) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => request.resolve(job({status: 'queued'})));
     expect(vi.mocked(desktop.api).mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', {name: 'New audit'}));
     vi.mocked(desktop.api).mockRejectedValueOnce(new Error('Cannot start audit'));
-    fireEvent.click(screen.getByRole('button', {name: 'Privacy audit'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Run example'}));
     await screen.findByText('Cannot start audit');
-    expect((screen.getByRole('button', {name: 'Privacy audit'}) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', {name: 'Run example'}) as HTMLButtonElement).disabled).toBe(false);
   });
   it('distinguishes cancelled exports from saved copies and reports failures', async () => {
     history = [job()]; await runs(); fireEvent.click(screen.getByRole('tab', {name: 'Reports'}));
@@ -267,6 +268,21 @@ describe('runs and reports', () => {
     expect(screen.getByText('Reading and evaluating metadata')).toBeTruthy();
     expect(screen.getByText('Audit completed')).toBeTruthy();
     expect(document.querySelectorAll('time')).toHaveLength(4);
+  });
+  it('opens a whole-run issue and compares with an earlier audit', async () => {
+    history = [job(), job({id: 'second', name: 'Earlier', created: 1})];
+    vi.mocked(desktop.api).mockImplementation(async path => {
+      if (path.includes('/results')) return {...empty, total_findings: 101,
+        groups: [{rule: 'check.direct_phi.PatientBirthDate', keyword: 'PatientBirthDate', severity: 'error', files: 101}],
+        changes: {resolved: 7, persistent: 2, new: 1}} as never;
+      return (path.includes('capabilities') ? capabilities : history) as never;
+    });
+    await runs();
+    fireEvent.click(await screen.findByText('Possible identifier: patient birth date'));
+    await screen.findByText('All issues');
+    fireEvent.change(screen.getByLabelText('Compare with earlier run'), {target: {value: 'second'}});
+    await screen.findByText('Changes across all findings');
+    expect(desktop.api).toHaveBeenCalledWith('/api/v1/jobs/first/results?offset=0&limit=100&group=0&baseline=second');
   });
   it('retries failed findings, paginates, and resets pagination on another run', async () => {
     history = [job(), job({id: 'second', mode: 'compare'})];

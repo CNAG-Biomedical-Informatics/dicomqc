@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Sequence
 
 from dicomqc import __version__
+from dicomqc.reports.summary import write_summary
 from dicomqc.compare import compare_datasets, comparison_roots
 from dicomqc.demo import run_comparison_demo, run_demo, run_large_demo, run_policy_demo, run_vendor_demo, run_uid_demo
 from dicomqc.fixtures import LARGE_DEMO_FILES
@@ -87,13 +88,17 @@ def _build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--policy", type=Path, help="Add YAML policy checks on candidate metadata only.")
     compare.add_argument("-t", "--threads", type=int, default=DEFAULT_THREADS,
                          help=f"Metadata threads within this audit. Default: {DEFAULT_THREADS}; maximum: {MAX_THREADS}.")
+    compare.add_argument("--longitudinal", action="store_true",
+                         help="Check StudyDate shifts per patient and one-to-one study and series mappings.")
+    for command in (scan, compare):
+        command.add_argument("--summary", type=Path, help="Write an aggregate JSON summary without file paths.")
     return parser
 
 
 def _run_compare(args: argparse.Namespace) -> int:
     try:
         roots = comparison_roots(args.source, args.candidate)
-        outputs = [path.resolve() for path in (args.json_path, args.csv_path, args.html_path) if path]
+        outputs = [path.resolve() for path in (args.json_path, args.csv_path, args.html_path, args.summary) if path]
         policy = _load_requested_policy(args.policy, list(roots), outputs)
         if len(outputs) != len(set(outputs)):
             raise ValueError("Reports need different output paths.")
@@ -102,7 +107,10 @@ def _run_compare(args: argparse.Namespace) -> int:
                 raise ValueError("Write reports outside the inputs and do not overwrite the manifest.")
             if output.exists() and output.stat().st_nlink > 1:
                 raise ValueError("Report output must not be a hard-linked file.")
-        result = compare_datasets(*roots, args.manifest, policy=policy, threads=args.threads)
+        result = compare_datasets(*roots, args.manifest, policy=policy, threads=args.threads,
+                                  longitudinal=args.longitudinal)
+        if args.summary:
+            write_summary(result, args.summary)
         if args.json_path:
             write_json(result, args.json_path)
         if args.csv_path:
@@ -125,7 +133,7 @@ def _run_compare(args: argparse.Namespace) -> int:
 
 def _run_scan(args: argparse.Namespace) -> int:
     try:
-        outputs = [path.resolve() for path in (args.json_path, args.csv_path, args.html_path) if path]
+        outputs = [path.resolve() for path in (args.json_path, args.csv_path, args.html_path, args.summary) if path]
         if len(outputs) != len(set(outputs)):
             raise ValueError("Reports need different output paths.")
         inputs = [Path(path).resolve() for path in args.paths]
@@ -146,6 +154,8 @@ def _run_scan(args: argparse.Namespace) -> int:
             write_csv(result, args.csv_path)
         if args.html_path:
             write_html(result, args.html_path)
+        if args.summary:
+            write_summary(result, args.summary)
         if args.multiqc is not None:
             write_multiqc(result, multiqc_path)
     except ValueError as exc:
@@ -221,6 +231,8 @@ def _run_demo(args: argparse.Namespace) -> int:
 
 
 def _print_summary(result) -> None:
+    if not result.files_scanned:
+        print("No readable files. Audit incomplete.")
     if result.uid_checks is not None:
         summary = result.uid_checks
         print(f"UID integrity: {summary['profile_id']} (additive checks)")

@@ -12,7 +12,7 @@ two dicomqc runs. Privacy checks also run on readable paired candidate files.
 ## Run the synthetic example
 
 1. In **Setup**, select **Dataset comparison**.
-2. Open **Load example data** and select **Dataset comparison**.
+2. Select **Run example**.
 3. Select the resulting run and open **Reports**.
 
 [![Comparison setup with source, candidate, and pairing manifest inputs.](/img/desktop-comparison-setup.png)](/img/desktop-comparison-setup.png)
@@ -43,9 +43,9 @@ Use **File > Save Project** to retain the run and reports.
 
 | Input | Select |
 | --- | --- |
-| **Source folder** | Original DICOM files, under restricted access |
-| **Candidate folder** | Output produced by an external de-identification tool |
-| **Pairing manifest** | CSV with `source,candidate` columns and relative file paths |
+| **Original folder** | Original DICOM files, under restricted access |
+| **De-identified folder** | Output produced by an external de-identification tool |
+| **File pairs** | CSV with `source,candidate` columns and relative file paths |
 
 Have the external processing workflow record file pairs; dicomqc cannot infer
 them from renamed files. See [manifest requirements](compare.md#prepare-a-pairing-manifest).

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from collections import defaultdict
 from html import escape
 from typing import Any
 
@@ -14,16 +15,26 @@ from dicomqc.reports.vendor import VENDOR_STYLE, render_vendor_inventory
 from dicomqc.reports.uid import render_uid_coverage
 
 OVERVIEW_STYLE = """
-.dicomqc-dashboard{--dq-ink:#1c2b3c;--dq-muted:#596778;--dq-line:#dce2e8;--dq-surface:#f6f7f9;font:16px/1.6 ui-sans-serif,system-ui,sans-serif;color:var(--dq-ink);background:var(--dq-surface);border:1px solid var(--dq-line);border-radius:8px;padding:26px 28px;margin:12px 0 24px}
-.dicomqc-label{display:block;color:var(--dq-muted);font-size:12px;font-weight:750;letter-spacing:1.5px;text-transform:uppercase}
-.dicomqc-status-card strong{display:block;font-size:32px;line-height:1.2;letter-spacing:-1px;margin:8px 0 12px}
+.dicomqc-dashboard{--dq-ink:#20201e;--dq-muted:#686862;--dq-line:#e6e6e1;--dq-surface:#f7f7f5;font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:var(--dq-ink);background:var(--dq-surface);border:1px solid var(--dq-line);border-radius:8px;padding:26px 28px;margin:12px 0 24px}
+.dicomqc-label{display:block;color:var(--dq-muted);font-size:12px;font-weight:750;text-transform:uppercase}
+.dicomqc-status-card strong{display:block;font-size:24px;line-height:1.2;margin:6px 0}
+.dq-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:26px;margin-top:22px}
+.dq-grid section{min-width:0;border-top:1px solid var(--dq-line);padding-top:12px}
+.dq-grid h3{font:650 16px/1.5 system-ui;color:var(--dq-ink);margin:0 0 12px}
+.dq-row{display:flex;align-items:center;gap:8px;font-size:14px;margin:8px 0;overflow-wrap:anywhere}
+.dq-row b{margin-left:auto;font-variant-numeric:tabular-nums}
+.dq-key{width:10px;height:10px;flex-shrink:0;border-radius:2px}
+.dq-bar{display:flex;height:9px;border-radius:3px;overflow:hidden;background:var(--dq-line)}
+.dq-row .dq-bar{width:28%;flex-shrink:0}
+.dq-row small{color:var(--dq-muted);font-size:12px}
+.dicomqc-dashboard{--dq-red:#bf4942;--dq-amber:#c48923;--dq-green:#81918a;--dq-grey:#686862}
 .dicomqc-status-error strong{color:#a83d30}.dicomqc-status-warning strong{color:#805a0a}.dicomqc-status-pass strong{color:#246c54}
-.dicomqc-status-card p{font-size:16px;color:var(--dq-muted);margin:0;max-width:85ch}
-.dicomqc-metrics{display:flex;flex-wrap:wrap;gap:24px;margin-top:18px}.dicomqc-metrics div{display:flex;align-items:baseline;gap:8px}.dicomqc-metrics span{font-size:20px;font-weight:750}.dicomqc-metrics small{font-size:14px;color:var(--dq-muted)}
-.dicomqc-dashboard details{border-top:1px solid var(--dq-line);margin-top:22px;padding-top:12px}.dicomqc-dashboard summary{cursor:pointer;color:#096d78;font-size:14px;font-weight:650}.dicomqc-dashboard details p{margin:10px 0 0;font-size:14px;color:var(--dq-muted)}
-[data-bs-theme=dark] .dicomqc-dashboard{--dq-ink:#e7edf5;--dq-muted:#afbed0;--dq-line:#394b60;--dq-surface:#1e2b3b}
-[data-bs-theme=dark] .dicomqc-status-error strong{color:#ffa18e}[data-bs-theme=dark] .dicomqc-status-warning strong{color:#edcd79}[data-bs-theme=dark] .dicomqc-status-pass strong{color:#8bd3a3}[data-bs-theme=dark] .dicomqc-dashboard summary{color:#80cbd2}
-@media(max-width:650px){.dicomqc-dashboard{padding:20px 16px}.dicomqc-status-card strong{font-size:26px}.dicomqc-metrics{gap:14px}}
+.dicomqc-status-card p{font-size:14px;color:var(--dq-muted);margin:0;max-width:85ch}
+.dicomqc-dashboard{font-variant-numeric:tabular-nums}
+.dicomqc-dashboard details{border-top:1px solid var(--dq-line);margin-top:22px;padding-top:12px}.dicomqc-dashboard summary{cursor:pointer;color:#343430;font-size:14px;font-weight:650}.dicomqc-dashboard details p{margin:10px 0 0;font-size:14px;color:var(--dq-muted)}
+[data-bs-theme=dark] .dicomqc-dashboard{--dq-ink:#ecece8;--dq-muted:#aaa9a3;--dq-line:#393937;--dq-surface:#212121}
+[data-bs-theme=dark] .dicomqc-status-error strong{color:#ffa18e}[data-bs-theme=dark] .dicomqc-status-warning strong{color:#edcd79}[data-bs-theme=dark] .dicomqc-status-pass strong{color:#8bd3a3}[data-bs-theme=dark] .dicomqc-dashboard summary{color:#e3e3dd}
+@media(max-width:650px){.dicomqc-dashboard{padding:20px 16px}.dicomqc-status-card strong{font-size:26px}}
 """
 
 PARENT_SECTION = {
@@ -45,6 +56,45 @@ def write_multiqc(result: ScanResult, output_dir: Path) -> Path:
     _write_yaml(output_dir, "dicomqc_01_release_status_mqc.yaml", build_release_status_payload(result))
     _write_yaml(output_dir, "dicomqc_02_findings_mqc.yaml", build_findings_payload(result))
     return output_dir
+
+
+def _file_charts(result: ScanResult) -> str:
+    # Assign each file its highest severity, but count it once per issue below.
+    levels = {"error": 0, "warning": 1, "info": 2}
+    colors = ("var(--dq-red)", "var(--dq-amber)", "#4184ab", "var(--dq-green)", "var(--dq-grey)")
+    labels = ("Errors", "Warnings only", "Information only", "No findings", "Unreadable")
+    worst = {}
+    issues = defaultdict(set)
+    for finding in result.findings:
+        level = levels[finding.severity.value]
+        worst[finding.path] = min(worst.get(finding.path, 3), level)
+        name = "Private tags" if finding.keyword == "PrivateTags" else finding.keyword or finding.message
+        issues[level, name].add(finding.path)
+    counts = [0] * len(labels)
+    for record in result.records:
+        counts[worst.get(str(record.path), 3)] += 1
+    counts[4] = len(result.skipped_files)
+    total = sum(counts)
+    if not total:
+        return ""
+    bars = []
+    rows = []
+    for label, color, count in zip(labels, colors, counts):
+        if not count:
+            continue
+        bars.append(f'<i style="flex:{count};background:{color}"></i>')
+        rows.append(f'<div class="dq-row"><i class="dq-key" style="background:{color}"></i>'
+                    f'{label}<b>{count:,}</b><small>{count / total:.1%}</small></div>')
+    ranked = sorted(issues.items(), key=lambda item: (-len(item[1]), item[0]))
+    top = []
+    for (level, name), paths in ranked[:5]:
+        width = 100 * len(paths) / max(result.files_scanned, 1)
+        top.append(f'<div class="dq-row">{escape(name)} <small>{("Error", "Warning", "Info")[level]}</small>'
+                   f'<b>{len(paths):,}</b><span class="dq-bar" aria-hidden="true">'
+                   f'<i style="width:{width:.2f}%;min-width:2px;background:{colors[level]}"></i></span></div>')
+    panel = ('<section><h3>Most common issues by file count</h3>' + "".join(top) + '</section>') if top else ""
+    return (f'<div class="dq-grid"><section><h3>File outcomes ({total:,})</h3>'
+            f'<div class="dq-bar" aria-hidden="true">{"".join(bars)}</div>{"".join(rows)}</section>{panel}</div>')
 
 
 def build_overview_html(result: ScanResult) -> str:
@@ -81,12 +131,7 @@ plot_type: html
     <strong>{status_label}</strong>
     <p>{status_note}</p>
   </div>
-  <div class="dicomqc-metrics">
-    <div><span>{result.files_scanned}</span><small>Files read</small></div>
-    <div><span>{result.error_count}</span><small>Errors</small></div>
-    <div><span>{result.warning_count}</span><small>Warnings</small></div>
-    <div><span>{len(result.skipped_files)}</span><small>Unreadable files</small></div>
-  </div>
+  {_file_charts(result)}
   <details><summary>Audit scope and report notes</summary>
     <p>Metadata audit only. Pixels and facial features are not inspected. A passing result is not approval to share data.</p>
     <p>{privacy_note} File paths may still identify people; review reports before sharing.</p>

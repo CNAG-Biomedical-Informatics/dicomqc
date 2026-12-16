@@ -31,6 +31,7 @@ class Inputs(StrictModel):
 
 
 class Options(StrictModel):
+    longitudinal: bool = False
     uid_checks: bool = False
     vendor_summary: bool = False
     multiqc: bool = False
@@ -50,6 +51,8 @@ class JobRequest(StrictModel):
     @model_validator(mode="after")
     def validate_mode(self):
         values = self.inputs
+        if self.options.longitudinal and self.mode != "compare":
+            raise ValueError("Longitudinal checks require a dataset comparison.")
         if self.mode == "scan" and (not values.paths or values.source or values.candidate or values.manifest):
             raise ValueError("Select scan inputs only.")
         if self.mode == "compare" and (values.paths or not all((values.source, values.candidate, values.manifest))
@@ -153,7 +156,7 @@ def create_app(root: Path, token: str, local_token: str, shutdown=None) -> FastA
     def capabilities():
         return {"modes": ["scan", "compare", "demo"], "examples": ["scan", "compare", "policy", "uid", "vendor", "large"],
                 "scan_options": ["policy", "uid_checks", "vendor_summary", "multiqc", "threads"],
-                "compare_options": ["policy", "threads"], "default_threads": DEFAULT_THREADS,
+                "compare_options": ["policy", "longitudinal", "threads"], "default_threads": DEFAULT_THREADS,
                 "max_threads": MAX_THREADS, "max_concurrent_jobs": 1,
                 "large_demo": {"default_files": LARGE_DEMO_FILES, "min_files": MIN_LARGE_DEMO_FILES,
                                "max_files": MAX_LARGE_DEMO_FILES, "step_files": LARGE_DEMO_STEP}}
@@ -215,12 +218,15 @@ def create_app(root: Path, token: str, local_token: str, shutdown=None) -> FastA
         return app.state.jobs.delete(identifier)
 
     @app.get("/api/v1/jobs/{identifier}/results")
-    def results(identifier: str, offset: int = 0, limit: int = 100):
+    def results(identifier: str, offset: int = 0, limit: int = 100,
+                group: int | None = None, baseline: str | None = None):
+        from dicomqc.api.review import review_page, changes
         if offset < 0 or not 1 <= limit <= 500:
             raise HTTPException(400, "Invalid page bounds.")
         value = app.state.jobs.review(identifier)
-        findings = value.pop("findings")
-        return {**value, "findings": findings[offset:offset + limit], "total_findings": len(findings)}
+        if baseline:
+            value["changes"] = changes(app.state.jobs.review(baseline), value)
+        return review_page(value, offset, limit, group)
 
     @app.get("/api/v1/jobs/{identifier}/artifacts/{index}")
     def artifact(identifier: str, index: int):

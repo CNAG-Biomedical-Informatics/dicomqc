@@ -46,6 +46,47 @@ def rules(result):
     return {finding.rule_id.rsplit(".", 1)[-1] for finding in result.findings}
 
 
+def test_nested_leak_and_summary(tmp_path):
+    from pydicom.dataset import Dataset
+    source, candidate, manifest = dataset(tmp_path)
+    path = next(candidate.iterdir())
+    record = dcmread(path)
+    record.SeriesDescription = "LOCAL_SECRET2"
+    record.save_as(path)
+    assert not compare_datasets(source, candidate, manifest).findings
+    item = Dataset()
+    item.ProtocolName = "T1 LOCAL_SECRET"
+    record.RequestAttributesSequence = [item]
+    record.save_as(path)
+    summary = tmp_path / "aggregate.json"
+    assert main(["compare", str(source), str(candidate), "--manifest", str(manifest),
+                 "--summary", str(summary)]) == 2
+    assert "residual_PatientID" in summary.read_text()
+    assert "LOCAL_SECRET" not in summary.read_text()
+    assert "renamed" not in summary.read_text()
+    result = compare_datasets(source, candidate, manifest)
+    assert result.findings[0].keyword == "ProtocolName"
+    assert "LOCAL_SECRET" not in json.dumps(result_to_dict(result))
+
+
+def test_longitudinal(tmp_path):
+    args = dataset(tmp_path, [("SECRET", "sub-001")] * 2)
+    for root, dates in zip(args, [("20240101", "20240301"), ("20240201", "20240211")]):
+        for i, (path, date) in enumerate(zip(sorted(root.iterdir()), dates)):
+            record = dcmread(path)
+            record.StudyDate = date
+            record.StudyInstanceUID = f"1.2.{i}" if root == args[0] else "1.3.4"
+            record.save_as(path)
+    assert not compare_datasets(*args).findings
+    result = compare_datasets(*args, longitudinal=True)
+    assert rules(result) == {"date_shift", "study_mapping"}
+    assert result.comparison["date_pairs_checked"] == 2
+
+
+def test_empty_input(tmp_path):
+    assert main(["scan", str(tmp_path)]) == 2
+
+
 def test_clean_renamed_files_and_reports(tmp_path, capsys):
     source, candidate, manifest = dataset(tmp_path, (("SECRET", "sub-001"), ("SECRET", "sub-001")))
     original = {p: p.read_bytes() for root in (source, candidate) for p in root.iterdir()}
