@@ -1,17 +1,15 @@
 cff-version: 1.2.0
 message: >-
-  Please cite the software using this metadata and report the version
-  used in your analysis.
+  This DOI covers all versions of dicomqc. Please cite the software
+  and report the version used in your analysis.
 type: software
 title: "dicomqc: Auditing privacy risks in de-identified DICOM metadata"
 authors:
   - family-names: Rueda
     given-names: Manuel
     affiliation: CNAG
-  - family-names: Gut
-    given-names: Ivo G.
-    affiliation: CNAG
 version: 0.3.0
+doi: "10.5281/zenodo.25291970"
 date-released: 2026-12-16
 repository-code: "https://github.com/CNAG-Biomedical-Informatics/dicomqc"
 url: "https://cnag-biomedical-informatics.github.io/dicomqc/"

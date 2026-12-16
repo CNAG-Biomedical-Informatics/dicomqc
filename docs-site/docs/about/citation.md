@@ -5,18 +5,17 @@ title: Citation
 # Citation for dicomqc
 
 <div class="dicomqcCitationCard">
-  <span>Citation</span>
+  <span>Software citation</span>
   <p>
-    Rueda, M. and Gut, I.G. (2026). <em>dicomqc: Auditing privacy risks in
-    de-identified DICOM metadata</em>. Version 0.3.0. Computer software.
-    <a href="https://github.com/CNAG-Biomedical-Informatics/dicomqc">https://github.com/CNAG-Biomedical-Informatics/dicomqc</a>
+    Rueda, M. (2026). <em>dicomqc: Auditing privacy risks in
+    de-identified DICOM metadata</em> [Software]. Zenodo.
+    <a href="https://doi.org/10.5281/zenodo.25291970">10.5281/zenodo.25291970</a>
   </p>
 </div>
 
-Please cite the software using
-[`CITATION.cff`](https://github.com/CNAG-Biomedical-Informatics/dicomqc/blob/main/CITATION.cff),
-which contains machine-readable metadata for version **0.3.0**. Record the
-version actually used in your analysis.
+This DOI covers all versions. Please report the version you used in your analysis.
+See [`CITATION.cff`](https://github.com/CNAG-Biomedical-Informatics/dicomqc/blob/main/CITATION.cff)
+for citation metadata.
 
 ## Manuscript
 

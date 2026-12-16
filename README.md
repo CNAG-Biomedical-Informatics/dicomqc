@@ -12,6 +12,7 @@
 [![PyPI](https://img.shields.io/pypi/v/dicomqc.svg)](https://pypi.org/project/dicomqc/)
 [![Python](https://img.shields.io/pypi/pyversions/dicomqc.svg)](https://pypi.org/project/dicomqc/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25291970.svg)](https://doi.org/10.5281/zenodo.25291970)
 
 <p align="center">
   <a href="https://cnag-biomedical-informatics.github.io/dicomqc/">Documentation</a> ·
@@ -47,8 +48,11 @@ engine.
 
 ## Citation
 
-Please cite the software using [CITATION.cff](CITATION.cff) and report the
-version used in your analysis.
+Rueda, M. (2026). *dicomqc: Auditing privacy risks in de-identified
+DICOM metadata* [Software]. Zenodo. [10.5281/zenodo.25291970](https://doi.org/10.5281/zenodo.25291970)
+
+This DOI covers all versions. Please report the version you used in your
+analysis. See [CITATION.cff](CITATION.cff) for citation metadata.
 
 A manuscript describing **dicomqc** is in preparation.
 
