@@ -111,6 +111,11 @@ describe('audit forms', () => {
     fireEvent.click(screen.getByLabelText('Check UID syntax and relationships'));
     fireEvent.click(screen.getByLabelText('Include scanner and private-creator inventory'));
     expect(screen.getByText(/observed labels/)).toBeTruthy();
+    // Keep the submitted job visible if polling runs before the assertions.
+    vi.mocked(desktop.api).mockImplementationOnce(async () => {
+      history = [job({status: 'queued'})];
+      return history[0] as never;
+    });
     fireEvent.click(screen.getByRole('button', {name: 'Run privacy audit'}));
     await waitFor(() => expect(desktop.api).toHaveBeenCalledWith('/api/v1/jobs', 'POST', {
       mode: 'scan', inputs: {paths: ['input']}, options: {uid_checks: true, vendor_summary: true, multiqc: false, threads: 4},
